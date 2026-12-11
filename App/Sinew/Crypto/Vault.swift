@@ -14,13 +14,13 @@ struct VaultKeys {
         return Data(bytes)
     }
 
-    static func loadFromKeychain() -> VaultKeys? {
-        Keychain.get(seedAccount).map(VaultKeys.init(seed:))
+    static func loadFromKeychain(account: String = seedAccount) -> VaultKeys? {
+        Keychain.get(account).map(VaultKeys.init(seed:))
     }
 
     /// Saves a new seed. Refuses to replace an existing one, so a seed that couldn't be read is never overwritten.
-    func saveToKeychain() throws {
-        try Keychain.add(seed, for: Self.seedAccount)
+    func saveToKeychain(account: String = Self.seedAccount) throws {
+        try Keychain.add(seed, for: account)
     }
 
     enum InstallError: LocalizedError {
@@ -36,21 +36,23 @@ struct VaultKeys {
     /// Makes `new` this phone's vault (review RC-01). A seed left behind with no record (setup stopped before
     /// Finish, or the app was deleted and reinstalled, which keeps Keychain items) is reused or replaced; a seed
     /// that protects an existing record is never replaced.
-    static func install(_ new: VaultKeys, current: VaultKeys?, recordExists: Bool) throws -> VaultKeys {
+    /// `account` is only changed by tests, so they never touch the app's real seed.
+    static func install(_ new: VaultKeys, current: VaultKeys?, recordExists: Bool,
+                        account: String = seedAccount) throws -> VaultKeys {
         if let current, current.seed == new.seed { return current }
-        if current == nil && !confirmedAbsent { throw InstallError.keysUnreadable }
+        if current == nil && !confirmedAbsent(account: account) { throw InstallError.keysUnreadable }
         if current != nil {
             guard !recordExists else { throw InstallError.recordExists }
-            try Keychain.set(new.seed, for: seedAccount)
+            try Keychain.set(new.seed, for: account)
             return new
         }
-        try new.saveToKeychain()
+        try new.saveToKeychain(account: account)
         return new
     }
 
     /// Whether the Keychain confirms there is no seed (as opposed to being unreadable right now).
-    static var confirmedAbsent: Bool {
-        if case .notFound = Keychain.lookup(seedAccount) { return true }
+    static func confirmedAbsent(account: String = seedAccount) -> Bool {
+        if case .notFound = Keychain.lookup(account) { return true }
         return false
     }
 

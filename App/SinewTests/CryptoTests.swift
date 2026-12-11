@@ -74,18 +74,25 @@ final class CryptoTests: XCTestCase {
 
     /// Review RC-01: a seed left with no record is reused or replaced; a seed protecting a record never is.
     func testVaultInstallHandlesLeftoverSeed() throws {
-        Keychain.delete(VaultKeys.seedAccount)
-        let first = try VaultKeys.install(VaultKeys(seed: VaultKeys.generateSeed()), current: nil, recordExists: false)
-        XCTAssertEqual(VaultKeys.loadFromKeychain()?.seed, first.seed)
+        // A test-only account, so running tests never touches the app's real seed (review re-check 2).
+        let account = "test.vault.seed"
+        Keychain.delete(account)
+        defer { Keychain.delete(account) }
+        if case .unavailable = Keychain.lookup(account) {
+            throw XCTSkip("Keychain not available in this test environment")
+        }
+        let first = try VaultKeys.install(VaultKeys(seed: VaultKeys.generateSeed()), current: nil,
+                                          recordExists: false, account: account)
+        XCTAssertEqual(VaultKeys.loadFromKeychain(account: account)?.seed, first.seed)
         // Same seed (restoring the backup this phone made): carries on.
-        XCTAssertEqual(try VaultKeys.install(first, current: first, recordExists: true).seed, first.seed)
+        XCTAssertEqual(try VaultKeys.install(first, current: first, recordExists: true, account: account).seed, first.seed)
         // Different seed, no record yet (reinstall, then restore): replaced.
         let backup = VaultKeys(seed: VaultKeys.generateSeed())
-        XCTAssertEqual(try VaultKeys.install(backup, current: first, recordExists: false).seed, backup.seed)
-        XCTAssertEqual(VaultKeys.loadFromKeychain()?.seed, backup.seed)
+        XCTAssertEqual(try VaultKeys.install(backup, current: first, recordExists: false, account: account).seed, backup.seed)
+        XCTAssertEqual(VaultKeys.loadFromKeychain(account: account)?.seed, backup.seed)
         // Different seed while a record exists: refused, and the stored seed is unchanged.
-        XCTAssertThrowsError(try VaultKeys.install(VaultKeys(seed: VaultKeys.generateSeed()), current: backup, recordExists: true))
-        XCTAssertEqual(VaultKeys.loadFromKeychain()?.seed, backup.seed)
-        Keychain.delete(VaultKeys.seedAccount)
+        XCTAssertThrowsError(try VaultKeys.install(VaultKeys(seed: VaultKeys.generateSeed()), current: backup,
+                                                   recordExists: true, account: account))
+        XCTAssertEqual(VaultKeys.loadFromKeychain(account: account)?.seed, backup.seed)
     }
 }

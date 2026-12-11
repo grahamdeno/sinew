@@ -31,7 +31,7 @@ final class AppState: ObservableObject {
             unavailable = true
         }
         let vault = VaultKeys.loadFromKeychain()
-        if vault == nil && !VaultKeys.confirmedAbsent { unavailable = true }
+        if vault == nil && !VaultKeys.confirmedAbsent() { unavailable = true }
         keysUnavailable = unavailable
         self.vault = vault
         AttachmentStore.shared.vault = vault
@@ -73,7 +73,14 @@ final class AppState: ObservableObject {
     }
 
     func adopt(_ v: VaultKeys) throws {
-        let installed = try VaultKeys.install(v, current: vault, recordExists: settings != nil || link != nil)
+        let installed: VaultKeys
+        do {
+            installed = try VaultKeys.install(v, current: vault, recordExists: settings != nil || link != nil)
+        } catch {
+            // A failed replace may have removed the stored seed; keep memory in step with the Keychain.
+            vault = VaultKeys.loadFromKeychain()
+            throw error
+        }
         vault = installed
         AttachmentStore.shared.vault = installed
         sync.vault = installed
