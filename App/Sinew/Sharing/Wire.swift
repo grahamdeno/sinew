@@ -369,3 +369,10 @@ struct BlobRef: Codable, Equatable, Hashable {
         return try Sealer.open(sealed, key: SymmetricKey(data: fileKey), context: Self.context)
     }
 }
+
+/// What each relay request signs: method, path with query, time, nonce and the body's hash.
+enum RequestSigning {
+    static func string(method: String, pathAndQuery: String, time: String, nonce: String, body: Data) -> Data {
+        Data("kin-req-v1\n\(method)\n\(pathAndQuery)\n\(time)\n\(nonce)\n\(body.sha256.hex)".utf8)
+    }
+}

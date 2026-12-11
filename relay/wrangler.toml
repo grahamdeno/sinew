@@ -1,0 +1,22 @@
+# Sinew relay. Deploying is a live change and needs Graham's go (see CLAUDE.md).
+name = "sinew-relay"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "sinew-relay"
+
+[[durable_objects.bindings]]
+name = "FAMILY"
+class_name = "FamilyObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FamilyObject"]
+
+[vars]
+# Family creation is limited during TestFlight (protocol 1.1, item 11).
+MAX_FAMILIES = "25"
+# Per-family storage quota in bytes (2 GB).
+QUOTA_BYTES = "2147483648"

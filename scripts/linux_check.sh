@@ -9,7 +9,7 @@ mkdir -p "$WORK/Sources/Sinew" "$WORK/Tests/SinewTests"
 FILES="Crypto/Bytes.swift Crypto/DeviceIdentity.swift Crypto/RecoveryCode.swift Crypto/Vault.swift
 Sharing/Wire.swift Sharing/Payloads.swift Model/Enums.swift Logic/ScopePolicy.swift Logic/FamilyGraph.swift"
 for f in $FILES; do sed 's/^import CryptoKit$/import Crypto/' "$ROOT/App/Sinew/$f" > "$WORK/Sources/Sinew/$(basename "$f")"; done
-for f in "$ROOT"/App/SinewTests/{CryptoTests,SharingTests,LogicTests}.swift; do
+for f in "$ROOT"/App/SinewTests/{CryptoTests,SharingTests,LogicTests,VectorTests}.swift; do
   sed 's/^import CryptoKit$/import Crypto/' "$f" > "$WORK/Tests/SinewTests/$(basename "$f")"
 done
 cat > "$WORK/Sources/Sinew/LinuxShim.swift" <<'SWIFT'
