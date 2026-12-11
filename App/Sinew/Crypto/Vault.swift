@@ -18,8 +18,15 @@ struct VaultKeys {
         Keychain.get(seedAccount).map(VaultKeys.init(seed:))
     }
 
+    /// Saves a new seed. Refuses to replace an existing one, so a seed that couldn't be read is never overwritten.
     func saveToKeychain() throws {
-        try Keychain.set(seed, for: Self.seedAccount)
+        try Keychain.add(seed, for: Self.seedAccount)
+    }
+
+    /// Whether the Keychain confirms there is no seed (as opposed to being unreadable right now).
+    static var confirmedAbsent: Bool {
+        if case .notFound = Keychain.lookup(seedAccount) { return true }
+        return false
     }
 
     private func derive(_ info: String) -> SymmetricKey {

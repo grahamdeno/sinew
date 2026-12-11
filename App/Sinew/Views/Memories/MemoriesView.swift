@@ -67,6 +67,8 @@ struct MemoriesView: View {
             NavigationStack { PhotoEditor(queue: importedPhotos, isNew: true) }
         }
         .onChange(of: pickerItems) { _, items in
+            // Clearing the selection below fires this again with nothing; ignore that.
+            guard !items.isEmpty else { return }
             Task {
                 var drafts: [PhotoData] = []
                 for item in items {

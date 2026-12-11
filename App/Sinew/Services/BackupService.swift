@@ -16,6 +16,10 @@ enum BackupService {
         var attachments: [String: Data]
         var scopeKeys: [ScopeKeyEntry]
         var link: LinkData?
+        /// Added after review: keep who the keeper is and when things were added, so a restore matches the original.
+        var keeperID: UUID?
+        var createdAt: [String: Date]?
+        var memberJoined: [String: Date]?
     }
 
     struct ScopeKeyEntry: Codable { var scope: Scope; var epoch: Int; var key: Data }
@@ -30,9 +34,10 @@ enum BackupService {
     }
 
     enum BackupError: LocalizedError {
-        case notABackup, wrongCode
+        case notABackup, wrongCode, newerVersion
         var errorDescription: String? {
             switch self {
+            case .newerVersion: return "This backup was made by a newer version of Sinew. Update the app, then try again."
             case .notABackup: return "This file isn't a Sinew backup."
             case .wrongCode: return "That recovery code doesn't open this backup. Check each group of four."
             }
@@ -50,9 +55,16 @@ enum BackupService {
             LinkData(familyID: $0.familyID, pin: $0.pin, role: $0.role, scopes: $0.scopes, chain: $0.chainData,
                      manifestVersion: $0.manifestVersion)
         }
+        var created: [String: Date] = [:]
+        for p in store.people() { created[p.id.uuidString] = p.createdAt }
+        for c in store.conditions() { created[c.id.uuidString] = c.createdAt }
+        for s in store.stories() { created[s.id.uuidString] = s.createdAt }
+        for p in store.photos() { created[p.id.uuidString] = p.createdAt }
+        for d in store.documents() { created[d.id.uuidString] = d.createdAt }
+        let joined = Dictionary(store.members().map { ($0.memberID, $0.joinedAt) }, uniquingKeysWith: { a, _ in a })
         let contents = Contents(createdAt: .now, records: store.allPayloads(), attachments: attachments,
                                 scopeKeys: ScopeKeyring.export().map { ScopeKeyEntry(scope: $0.key.scope, epoch: $0.key.epoch, key: $0.value) },
-                                link: link)
+                                link: link, keeperID: store.settings()?.keeperID, createdAt: created, memberJoined: joined)
         var out = magic
         out.append(try Sealer.seal(try WireJSON.encode(contents), key: vault.backupKey, context: context))
         return out
@@ -62,7 +74,9 @@ enum BackupService {
         guard file.starts(with: magic) else { throw BackupError.notABackup }
         let body = file.dropFirst(magic.count)
         guard let plain = try? Sealer.open(Data(body), key: vault.backupKey, context: context) else { throw BackupError.wrongCode }
-        return try WireJSON.decode(Contents.self, plain)
+        let contents = try WireJSON.decode(Contents.self, plain)
+        guard contents.version <= 1 else { throw BackupError.newerVersion }
+        return contents
     }
 
     /// Restores into an empty store on this phone.
@@ -73,6 +87,18 @@ enum BackupService {
         // People first, so relationships and health entries find them.
         let ordered = contents.records.sorted { order($0.type) < order($1.type) }
         for r in ordered { store.apply(r) }
+        if let id = contents.keeperID { store.settings()?.keeperID = id }
+        if let created = contents.createdAt {
+            for p in store.people() { if let d = created[p.id.uuidString] { p.createdAt = d } }
+            for c in store.conditions() { if let d = created[c.id.uuidString] { c.createdAt = d } }
+            for s in store.stories() { if let d = created[s.id.uuidString] { s.createdAt = d } }
+            for p in store.photos() { if let d = created[p.id.uuidString] { p.createdAt = d } }
+            for d in store.documents() { if let v = created[d.id.uuidString] { d.createdAt = v } }
+        }
+        if let joined = contents.memberJoined {
+            for m in store.members() { if let d = joined[m.memberID] { m.joinedAt = d } }
+        }
+        try store.context.save()
         for k in contents.scopeKeys { try ScopeKeyring.store(SymmetricKey(data: k.key), scope: k.scope, epoch: k.epoch) }
         if let l = contents.link {
             let link = FamilyLink(familyID: l.familyID, pin: l.pin, role: l.role, scopes: l.scopes)

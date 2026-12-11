@@ -10,17 +10,6 @@
 	</array>
 	<key>SinewRelayURL</key>
 	<string>$(SINEW_RELAY_URL)</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>com.grahamdeno.sinew.invite</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>sinew</string>
-			</array>
-		</dict>
-	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

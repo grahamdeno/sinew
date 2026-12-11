@@ -8,7 +8,11 @@ struct RootView: View {
     var body: some View {
         ZStack(alignment: .top) {
             Group {
-                if !app.isSetUp {
+                if app.keysUnavailable {
+                    EmptyStateView(symbol: "key.slash", title: "Sinew can't read its keys right now",
+                                   message: "Unlock your iPhone, then close Sinew from the app switcher and open it again. Nothing has been changed.")
+                        .frame(maxHeight: .infinity)
+                } else if !app.isSetUp {
                     WelcomeView()
                 } else if app.isWaitingToJoin {
                     JoinWaitingView()

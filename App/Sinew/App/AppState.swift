@@ -11,6 +11,9 @@ final class AppState: ObservableObject {
     @Published var vault: VaultKeys?
     @Published var pendingInvite: Invite?
     @Published var banner: String?
+    /// The Keychain couldn't be read (for example, launched while the phone was locked). Nothing is created or
+    /// replaced in this state.
+    @Published private(set) var keysUnavailable = false
 
     init() {
         let config = ModelConfiguration(url: StorageLocation.databaseURL, allowsSave: true, cloudKitDatabase: .none)
@@ -20,8 +23,16 @@ final class AppState: ObservableObject {
             fatalError("Sinew couldn't open its database: \(error)")
         }
         StorageLocation.protectDatabaseFiles()
-        identity = (try? DeviceIdentity.loadOrCreate()) ?? DeviceIdentity.generate()
+        var unavailable = false
+        if let id = try? DeviceIdentity.loadOrCreate() {
+            identity = id
+        } else {
+            identity = DeviceIdentity.generate() // not saved; sharing stays unusable until a relaunch
+            unavailable = true
+        }
         let vault = VaultKeys.loadFromKeychain()
+        if vault == nil && !VaultKeys.confirmedAbsent { unavailable = true }
+        keysUnavailable = unavailable
         self.vault = vault
         AttachmentStore.shared.vault = vault
         sync = SyncEngine(store: FamilyStore(context: container.mainContext), identity: identity, vault: vault)

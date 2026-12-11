@@ -26,6 +26,9 @@ enum Keychain {
     static func set(_ d: Data, for a: String) throws { store[a] = d }
     static func get(_ a: String) -> Data? { store[a] }
     static func delete(_ a: String) { store[a] = nil }
+    enum Lookup { case found(Data), notFound, unavailable(Int32) }
+    static func lookup(_ a: String) -> Lookup { store[a].map(Lookup.found) ?? .notFound }
+    static func add(_ d: Data, for a: String) throws { if store[a] == nil { store[a] = d } else { throw NSError(domain: "dup", code: -25299) } }
 }
 SWIFT
 cat > "$WORK/Package.swift" <<'SWIFT'

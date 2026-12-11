@@ -14,7 +14,6 @@ struct SinewApp: App {
                 .environmentObject(app.sync)
                 .modelContainer(app.container)
                 .tint(Palette.mulberry)
-                .onOpenURL { app.handle(url: $0) }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

@@ -11,18 +11,23 @@ struct StoryEditor: View {
     @State private var promptIndex = Int.random(in: 0..<StoryPrompts.all.count)
     @State private var note = ""
     @State private var confirmDelete = false
+    @State private var confirmRerecord = false
     private let isNew: Bool
+    /// The saved recording, kept until a replacement is saved.
+    private let originalAudio: UUID?
 
     init(about people: [UUID]) {
         _draft = State(initialValue: StoryData(personIDs: people))
         _mode = State(initialValue: .voice)
         isNew = true
+        originalAudio = nil
     }
 
     init(original: StoryData) {
         _draft = State(initialValue: original)
         _mode = State(initialValue: original.kind)
         isNew = false
+        originalAudio = original.audioID
     }
 
     var body: some View {
@@ -54,9 +59,9 @@ struct StoryEditor: View {
             }
             if mode == .voice {
                 Section {
-                    if let audio = draft.audioID, !recorder.isRecording {
+                    if draft.audioID != nil, !recorder.isRecording {
                         Label("Recorded, \(Int(draft.durationSeconds)) seconds", systemImage: "waveform").foregroundStyle(Palette.sageInk)
-                        Button("Record again", role: .destructive) { AttachmentStore.shared.remove(audio); draft.audioID = nil }
+                        Button("Record again", role: .destructive) { confirmRerecord = true }
                     } else {
                         HStack {
                             Text(timeString(recorder.elapsed)).font(.system(.title, design: .monospaced)).foregroundStyle(Palette.ink)
@@ -102,7 +107,7 @@ struct StoryEditor: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
                     recorder.cancel()
-                    if isNew, let a = draft.audioID { AttachmentStore.shared.remove(a) }
+                    discardUnsavedRecording()
                     dismiss()
                 }
             }
@@ -110,6 +115,15 @@ struct StoryEditor: View {
                 Button(app.role == .contributor ? "Suggest" : "Save") { Task { await save() } }
                     .disabled(draft.title.isEmpty && draft.body.isEmpty && draft.audioID == nil)
             }
+        }
+        .confirmationDialog("Record again?", isPresented: $confirmRerecord, titleVisibility: .visible) {
+            Button("Record again", role: .destructive) {
+                discardUnsavedRecording()
+                draft.audioID = nil
+                draft.durationSeconds = 0
+            }
+        } message: {
+            Text(originalAudio != nil ? "The saved recording stays until you save the new one." : "This recording will be discarded.")
         }
         .confirmationDialog("Delete this story?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -122,7 +136,16 @@ struct StoryEditor: View {
         if recorder.isRecording, let (id, d) = recorder.stop() { draft.audioID = id; draft.durationSeconds = d }
         draft.kind = draft.audioID != nil ? .voice : .written
         if draft.title.isEmpty && isNew { draft.title = StoryPrompts.all[promptIndex].0 }
-        if await app.commit(.story(draft), note: note) { dismiss() }
+        if await app.commit(.story(draft), note: note) {
+            // The keeper's saved story now points at the new recording, so the old one can go.
+            if app.isKeeper, let old = originalAudio, old != draft.audioID { AttachmentStore.shared.remove(old) }
+            dismiss()
+        }
+    }
+
+    /// Removes a recording made in this editor that hasn't been saved; never the saved one.
+    private func discardUnsavedRecording() {
+        if let a = draft.audioID, a != originalAudio { AttachmentStore.shared.remove(a) }
     }
 
     private func timeString(_ t: TimeInterval) -> String { String(format: "%02d:%02d", Int(t) / 60, Int(t) % 60) }

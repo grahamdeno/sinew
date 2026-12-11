@@ -78,6 +78,9 @@ jobs:
             /usr/libexec/PlistBuddy -c "Print :$key" "$PLIST" >/dev/null || { echo "::error::$key missing from Info.plist"; exit 1; }
           done
           echo "::notice::Face ID, microphone and camera usage descriptions present"
+          test -f "$RUNNER_TEMP/Sinew.xcarchive/Products/Applications/Sinew.app/PrivacyInfo.xcprivacy" \
+            || { echo "::error::PrivacyInfo.xcprivacy missing from the app"; exit 1; }
+          echo "::notice::Privacy manifest present"
 
       - name: Export and upload
         env:

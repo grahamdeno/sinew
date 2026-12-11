@@ -25,11 +25,18 @@ struct DeviceIdentity {
         return DeviceIdentity(signing: signing, agreement: agreement)
     }
 
+    enum IdentityError: Error { case keychainUnavailable }
+
+    /// Creates keys only when the Keychain confirms there are none; a read that fails for another reason (such as
+    /// a locked phone) throws instead of replacing the keys.
     static func loadOrCreate() throws -> DeviceIdentity {
         if let existing = load() { return existing }
+        guard case .notFound = Keychain.lookup(signingAccount), case .notFound = Keychain.lookup(agreementAccount) else {
+            throw IdentityError.keychainUnavailable
+        }
         let fresh = generate()
-        try Keychain.set(fresh.signing.rawRepresentation, for: signingAccount)
-        try Keychain.set(fresh.agreement.rawRepresentation, for: agreementAccount)
+        try Keychain.add(fresh.signing.rawRepresentation, for: signingAccount)
+        try Keychain.add(fresh.agreement.rawRepresentation, for: agreementAccount)
         return fresh
     }
 
