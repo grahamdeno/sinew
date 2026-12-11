@@ -66,7 +66,7 @@ jobs:
             -derivedDataPath build/dd \
             CODE_SIGNING_ALLOWED=NO \
             > ci-artifacts/build.log 2>&1 \
-            || { grep -E "error:|failed" ci-artifacts/build.log | sort -u | head -150 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+            || { ERRS=$(grep -E "error:" ci-artifacts/build.log | sed "s#$GITHUB_WORKSPACE/##" | sort -u | head -200 | awk '{printf "%s%%0A", $0}'); echo "::error title=Build errors::$ERRS"; grep -E "failed" ci-artifacts/build.log | sort -u | head -20 | while IFS= read -r l; do echo "::warning::$l"; done; exit 1; }
           grep -E "Test Suite 'All tests'|Executed|\*\* TEST" ci-artifacts/build.log | tail -5
 
       - name: Upload diagnostics
