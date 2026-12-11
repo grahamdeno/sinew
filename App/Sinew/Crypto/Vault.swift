@@ -23,6 +23,31 @@ struct VaultKeys {
         try Keychain.add(seed, for: Self.seedAccount)
     }
 
+    enum InstallError: LocalizedError {
+        case recordExists, keysUnreadable
+        var errorDescription: String? {
+            switch self {
+            case .recordExists: return "This iPhone already holds a family record. Erase it in Settings before restoring a different backup."
+            case .keysUnreadable: return "Sinew can't read its keys right now. Unlock your iPhone and try again."
+            }
+        }
+    }
+
+    /// Makes `new` this phone's vault (review RC-01). A seed left behind with no record (setup stopped before
+    /// Finish, or the app was deleted and reinstalled, which keeps Keychain items) is reused or replaced; a seed
+    /// that protects an existing record is never replaced.
+    static func install(_ new: VaultKeys, current: VaultKeys?, recordExists: Bool) throws -> VaultKeys {
+        if let current, current.seed == new.seed { return current }
+        if current == nil && !confirmedAbsent { throw InstallError.keysUnreadable }
+        if current != nil {
+            guard !recordExists else { throw InstallError.recordExists }
+            try Keychain.set(new.seed, for: seedAccount)
+            return new
+        }
+        try new.saveToKeychain()
+        return new
+    }
+
     /// Whether the Keychain confirms there is no seed (as opposed to being unreadable right now).
     static var confirmedAbsent: Bool {
         if case .notFound = Keychain.lookup(seedAccount) { return true }

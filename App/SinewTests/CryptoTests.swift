@@ -71,4 +71,21 @@ final class CryptoTests: XCTestCase {
         XCTAssertThrowsError(try SignedObject.make(["a": 1], signer: me.signing)
             .verified([String: Int].self, signPub: DeviceIdentity.generate().signPub))
     }
+
+    /// Review RC-01: a seed left with no record is reused or replaced; a seed protecting a record never is.
+    func testVaultInstallHandlesLeftoverSeed() throws {
+        Keychain.delete(VaultKeys.seedAccount)
+        let first = try VaultKeys.install(VaultKeys(seed: VaultKeys.generateSeed()), current: nil, recordExists: false)
+        XCTAssertEqual(VaultKeys.loadFromKeychain()?.seed, first.seed)
+        // Same seed (restoring the backup this phone made): carries on.
+        XCTAssertEqual(try VaultKeys.install(first, current: first, recordExists: true).seed, first.seed)
+        // Different seed, no record yet (reinstall, then restore): replaced.
+        let backup = VaultKeys(seed: VaultKeys.generateSeed())
+        XCTAssertEqual(try VaultKeys.install(backup, current: first, recordExists: false).seed, backup.seed)
+        XCTAssertEqual(VaultKeys.loadFromKeychain()?.seed, backup.seed)
+        // Different seed while a record exists: refused, and the stored seed is unchanged.
+        XCTAssertThrowsError(try VaultKeys.install(VaultKeys(seed: VaultKeys.generateSeed()), current: backup, recordExists: true))
+        XCTAssertEqual(VaultKeys.loadFromKeychain()?.seed, backup.seed)
+        Keychain.delete(VaultKeys.seedAccount)
+    }
 }

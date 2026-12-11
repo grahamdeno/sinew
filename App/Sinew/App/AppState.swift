@@ -61,9 +61,11 @@ final class AppState: ObservableObject {
 
     // MARK: Setup
 
+    /// Reuses a seed left from an unfinished setup, so its recovery code is shown again instead of failing.
     func createVault() throws -> VaultKeys {
-        let v = VaultKeys(seed: VaultKeys.generateSeed())
-        try v.saveToKeychain()
+        if let existing = vault, settings == nil, link == nil { return existing }
+        let v = try VaultKeys.install(VaultKeys(seed: VaultKeys.generateSeed()), current: vault,
+                                      recordExists: settings != nil || link != nil)
         vault = v
         AttachmentStore.shared.vault = v
         sync.vault = v
@@ -71,10 +73,10 @@ final class AppState: ObservableObject {
     }
 
     func adopt(_ v: VaultKeys) throws {
-        try v.saveToKeychain()
-        vault = v
-        AttachmentStore.shared.vault = v
-        sync.vault = v
+        let installed = try VaultKeys.install(v, current: vault, recordExists: settings != nil || link != nil)
+        vault = installed
+        AttachmentStore.shared.vault = installed
+        sync.vault = installed
     }
 
     func startFamily(familyName: String, myGivenName: String, myFamilyName: String, sideA: String, sideB: String) {
@@ -108,7 +110,7 @@ final class AppState: ObservableObject {
     private var publishTask: Task<Void, Never>?
 
     func schedulePublish() {
-        guard link != nil, isKeeper, SyncEngine.isAvailable else { return }
+        guard !keysUnavailable, link != nil, isKeeper, SyncEngine.isAvailable else { return }
         publishTask?.cancel()
         publishTask = Task {
             try? await Task.sleep(for: .seconds(3))
@@ -118,12 +120,13 @@ final class AppState: ObservableObject {
     }
 
     func becameActive() async {
+        guard !keysUnavailable else { return }
         if lock.isLocked { await lock.unlock() }
         await refreshSharing()
     }
 
     func refreshSharing() async {
-        guard SyncEngine.isAvailable, link != nil else { return }
+        guard !keysUnavailable, SyncEngine.isAvailable, link != nil else { return }
         if isKeeper {
             await sync.refreshInbox()
         } else {
