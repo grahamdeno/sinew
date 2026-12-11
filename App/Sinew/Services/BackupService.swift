@@ -18,7 +18,7 @@ enum BackupService {
         var link: LinkData?
         /// Added after review: keep who the keeper is and when things were added, so a restore matches the original.
         var keeperID: UUID?
-        var createdAt: [String: Date]?
+        var recordCreatedAt: [String: Date]?
         var memberJoined: [String: Date]?
     }
 
@@ -64,7 +64,7 @@ enum BackupService {
         let joined = Dictionary(store.members().map { ($0.memberID, $0.joinedAt) }, uniquingKeysWith: { a, _ in a })
         let contents = Contents(createdAt: .now, records: store.allPayloads(), attachments: attachments,
                                 scopeKeys: ScopeKeyring.export().map { ScopeKeyEntry(scope: $0.key.scope, epoch: $0.key.epoch, key: $0.value) },
-                                link: link, keeperID: store.settings()?.keeperID, createdAt: created, memberJoined: joined)
+                                link: link, keeperID: store.settings()?.keeperID, recordCreatedAt: created, memberJoined: joined)
         var out = magic
         out.append(try Sealer.seal(try WireJSON.encode(contents), key: vault.backupKey, context: context))
         return out
@@ -88,7 +88,7 @@ enum BackupService {
         let ordered = contents.records.sorted { order($0.type) < order($1.type) }
         for r in ordered { store.apply(r) }
         if let id = contents.keeperID { store.settings()?.keeperID = id }
-        if let created = contents.createdAt {
+        if let created = contents.recordCreatedAt {
             for p in store.people() { if let d = created[p.id.uuidString] { p.createdAt = d } }
             for c in store.conditions() { if let d = created[c.id.uuidString] { c.createdAt = d } }
             for s in store.stories() { if let d = created[s.id.uuidString] { s.createdAt = d } }
