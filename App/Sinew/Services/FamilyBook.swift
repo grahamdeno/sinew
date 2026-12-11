@@ -3,6 +3,8 @@ import UIKit
 /// A simple printable book: one section per person with their dates, notes and stories, and their photos.
 @MainActor
 enum FamilyBook {
+    static let ink = UIColor(red: 0x22 / 255, green: 0x11 / 255, blue: 0x1F / 255, alpha: 1)
+
     static func pdf(store: FamilyStore, settings: SettingsData) -> Data {
         let page = CGRect(x: 0, y: 0, width: 612, height: 792)
         let margin: CGFloat = 60
@@ -12,12 +14,11 @@ enum FamilyBook {
         let photos = store.photos()
         let serif = UIFont(name: "Newsreader-SemiBold", size: 30) ?? .boldSystemFont(ofSize: 30)
         let serifSmall = UIFont(name: "Newsreader-SemiBold", size: 20) ?? .boldSystemFont(ofSize: 20)
-        let ink = UIColor(red: 0x22 / 255, green: 0x11 / 255, blue: 0x1F / 255, alpha: 1)
 
         return UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
             var y: CGFloat = margin
             func newPage() { ctx.beginPage(); y = margin }
-            func text(_ s: String, _ font: UIFont, color: UIColor = ink, gap: CGFloat = 6) {
+            func text(_ s: String, _ font: UIFont, color: UIColor = FamilyBook.ink, gap: CGFloat = 6) {
                 let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
                 let h = (s as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
                                                      options: .usesLineFragmentOrigin, attributes: attrs, context: nil).height
