@@ -1,0 +1,6 @@
+*.xcodeproj/
+build/
+DerivedData/
+ci-artifacts/
+.DS_Store
+xcuserdata/
