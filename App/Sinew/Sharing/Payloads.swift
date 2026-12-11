@@ -1,0 +1,191 @@
+import Foundation
+
+/// The plaintext inside a record envelope or a suggestion. Also used as the editing draft for every screen, so the
+/// same value is saved locally, sent to relatives, or proposed to the keeper.
+struct PersonData: Codable, Equatable {
+    var id: UUID = UUID()
+    var givenName = ""
+    var familyName = ""
+    var birthName = ""
+    var birthYear: Int?
+    var deathYear: Int?
+    var datesApproximate = false
+    var isLiving = true
+    var birthPlace = ""
+    var notes = ""
+    var sexAtBirth = ""
+    var side: Side = .core
+    var isPrivate = false
+    var sourceName = ""
+}
+
+struct RelationshipData: Codable, Equatable {
+    var id: UUID = UUID()
+    var fromID: UUID
+    var toID: UUID
+    var kind: RelationshipKind
+    var qualifier: RelationshipQualifier = .biological
+}
+
+struct ConditionData: Codable, Equatable {
+    var id: UUID = UUID()
+    var personID: UUID
+    var name = ""
+    var category: ConditionCategory = .other
+    var ageAtOnset: Int?
+    var outcome = ""
+    var isCauseOfDeath = false
+    var confidence: Confidence = .reported
+    var source = ""
+    var sharing: HealthSharing = .automatic
+}
+
+struct StoryData: Codable, Equatable {
+    var id: UUID = UUID()
+    var title = ""
+    var body = ""
+    var kind: StoryKind = .written
+    var audioID: UUID?
+    var durationSeconds: Double = 0
+    var personIDs: [UUID] = []
+    var author = ""
+    var periodLabel = ""
+    var isPrivate = false
+    /// Filled in only on the wire: where relatives fetch the recording.
+    var audioBlob: BlobRef?
+}
+
+struct PhotoData: Codable, Equatable {
+    var id: UUID = UUID()
+    var attachmentID: UUID = UUID()
+    var caption = ""
+    var whenLabel = ""
+    var whenApproximate = true
+    var place = ""
+    var personIDs: [UUID] = []
+    var isPrivate = false
+    var sourceName = ""
+    var blob: BlobRef?
+}
+
+struct MemberData: Codable, Equatable {
+    var memberID: String
+    var name: String
+    var role: Role
+    var scopes: [Scope]
+    var personID: UUID?
+}
+
+struct SettingsData: Codable, Equatable {
+    var familyName: String
+    var sideAName: String
+    var sideBName: String
+}
+
+enum RecordType: String, Codable {
+    case person, relationship, condition, story, photo, member, settings
+}
+
+/// `type` travels inside the ciphertext (protocol 1.1, item 11).
+enum RecordPayload: Codable, Equatable {
+    case person(PersonData)
+    case relationship(RelationshipData)
+    case condition(ConditionData)
+    case story(StoryData)
+    case photo(PhotoData)
+    case member(MemberData)
+    case settings(SettingsData)
+    case deletion(type: RecordType, recordID: String)
+
+    static let settingsRecordID = "settings"
+
+    var recordID: String {
+        switch self {
+        case .person(let d): return d.id.uuidString
+        case .relationship(let d): return d.id.uuidString
+        case .condition(let d): return d.id.uuidString
+        case .story(let d): return d.id.uuidString
+        case .photo(let d): return d.id.uuidString
+        case .member(let d): return "member-\(d.memberID)"
+        case .settings: return Self.settingsRecordID
+        case .deletion(_, let id): return id
+        }
+    }
+
+    var type: RecordType {
+        switch self {
+        case .person: return .person
+        case .relationship: return .relationship
+        case .condition: return .condition
+        case .story: return .story
+        case .photo: return .photo
+        case .member: return .member
+        case .settings: return .settings
+        case .deletion(let t, _): return t
+        }
+    }
+
+    var isDeletion: Bool { if case .deletion = self { return true } else { return false } }
+
+    /// Plain words for the inbox, never shown to the relay.
+    var summary: String {
+        switch self {
+        case .person(let d): return [d.givenName, d.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+        case .relationship: return "A family connection"
+        case .condition(let d): return d.name
+        case .story(let d): return d.title.isEmpty ? "A story" : d.title
+        case .photo(let d): return d.caption.isEmpty ? "A photo" : d.caption
+        case .member(let d): return d.name
+        case .settings(let d): return d.familyName
+        case .deletion: return "Remove an item"
+        }
+    }
+
+    var kindLabel: String {
+        switch type {
+        case .person: return "Person"
+        case .relationship: return "Connection"
+        case .condition: return "Health"
+        case .story: return "Story"
+        case .photo: return "Photo"
+        case .member: return "Member"
+        case .settings: return "Family"
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case type, data, deleted, recordID }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(RecordType.self, forKey: .type)
+        if try c.decodeIfPresent(Bool.self, forKey: .deleted) == true {
+            self = .deletion(type: type, recordID: try c.decode(String.self, forKey: .recordID))
+            return
+        }
+        switch type {
+        case .person: self = .person(try c.decode(PersonData.self, forKey: .data))
+        case .relationship: self = .relationship(try c.decode(RelationshipData.self, forKey: .data))
+        case .condition: self = .condition(try c.decode(ConditionData.self, forKey: .data))
+        case .story: self = .story(try c.decode(StoryData.self, forKey: .data))
+        case .photo: self = .photo(try c.decode(PhotoData.self, forKey: .data))
+        case .member: self = .member(try c.decode(MemberData.self, forKey: .data))
+        case .settings: self = .settings(try c.decode(SettingsData.self, forKey: .data))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(type, forKey: .type)
+        try c.encode(recordID, forKey: .recordID)
+        switch self {
+        case .person(let d): try c.encode(d, forKey: .data)
+        case .relationship(let d): try c.encode(d, forKey: .data)
+        case .condition(let d): try c.encode(d, forKey: .data)
+        case .story(let d): try c.encode(d, forKey: .data)
+        case .photo(let d): try c.encode(d, forKey: .data)
+        case .member(let d): try c.encode(d, forKey: .data)
+        case .settings(let d): try c.encode(d, forKey: .data)
+        case .deletion: try c.encode(true, forKey: .deleted)
+        }
+    }
+}
