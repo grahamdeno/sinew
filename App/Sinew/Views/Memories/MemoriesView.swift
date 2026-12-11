@@ -1,0 +1,129 @@
+import PhotosUI
+import SwiftData
+import SwiftUI
+
+/// Stories and photos for the whole family.
+struct MemoriesView: View {
+    @EnvironmentObject private var app: AppState
+    @Query(sort: \Story.createdAt, order: .reverse) private var stories: [Story]
+    @Query(sort: \PhotoItem.createdAt, order: .reverse) private var photos: [PhotoItem]
+    @State private var part: Part = .stories
+    @State private var newStory = false
+    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var importedPhotos: [PhotoData] = []
+    @State private var editingPhoto: PhotoItem?
+    @StateObject private var player = AudioPlayer()
+
+    enum Part: String { case stories, photos }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ScreenTitle(text: "Memories")
+                Picker("Show", selection: $part) {
+                    Text("Stories").tag(Part.stories)
+                    Text("Photos").tag(Part.photos)
+                }
+                .pickerStyle(.segmented)
+                if part == .stories {
+                    if stories.isEmpty {
+                        EmptyStateView(symbol: "mic", title: "Every family has stories", message: "Record a grandparent telling one, or write one down.")
+                    }
+                    ForEach(stories) { StoryRow(story: $0, player: player) }
+                } else {
+                    if photos.isEmpty {
+                        EmptyStateView(symbol: "photo.stack", title: "Your photo archive", message: "Add scanned prints and old photos. Each is sealed on this iPhone.")
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
+                        ForEach(photos) { p in
+                            Button { editingPhoto = p } label: {
+                                SealedImage(attachmentID: p.attachmentID).frame(height: 104)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .accessibilityLabel(p.caption.isEmpty ? "Photo" : p.caption)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .screenBackground()
+        .toolbar {
+            if app.canEdit {
+                ToolbarItem(placement: .primaryAction) {
+                    if part == .stories {
+                        Button { newStory = true } label: { Label("New story", systemImage: "plus") }
+                    } else {
+                        PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+                            Label("Add photos", systemImage: "plus")
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $newStory) { NavigationStack { StoryEditor(about: []) } }
+        .sheet(item: $editingPhoto) { p in NavigationStack { PhotoEditor(queue: [p.data], isNew: false) } }
+        .sheet(isPresented: Binding(get: { !importedPhotos.isEmpty }, set: { if !$0 { importedPhotos = [] } })) {
+            NavigationStack { PhotoEditor(queue: importedPhotos, isNew: true) }
+        }
+        .onChange(of: pickerItems) { _, items in
+            Task {
+                var drafts: [PhotoData] = []
+                for item in items {
+                    guard let data = try? await item.loadTransferable(type: Data.self),
+                          let id = try? AttachmentStore.shared.save(Self.normalized(data)) else { continue }
+                    drafts.append(PhotoData(attachmentID: id))
+                }
+                pickerItems = []
+                importedPhotos = drafts
+            }
+        }
+        .onDisappear { player.stop() }
+    }
+
+    /// Re-encodes as JPEG, which also drops location and camera metadata.
+    static func normalized(_ data: Data) -> Data {
+        guard let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.85) else { return data }
+        return jpeg
+    }
+}
+
+struct StoryRow: View {
+    @EnvironmentObject private var app: AppState
+    let story: Story
+    @ObservedObject var player: AudioPlayer
+    @State private var editing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Tag(text: story.kind == .voice ? "Voice" : "Written", kind: story.kind == .voice ? .gold : .plum)
+                if story.isPrivate { Tag(text: "Only you") }
+                Spacer()
+                if !story.periodLabel.isEmpty { Text(story.periodLabel).font(.caption).foregroundStyle(Palette.muted) }
+            }
+            Text(story.title.isEmpty ? "Untitled story" : story.title).font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
+            HStack(spacing: 4) {
+                if !story.author.isEmpty { Text((story.kind == .voice ? "Told by " : "Written by ") + story.author) }
+                if story.kind == .voice { Text("· \(Int(story.durationSeconds / 60)) min \(Int(story.durationSeconds) % 60) s") }
+            }
+            .font(.caption).foregroundStyle(Palette.muted)
+            if !story.body.isEmpty {
+                Text("“\(story.body)”").font(Typeface.serif(16, weight: .italic, relativeTo: .body)).foregroundStyle(Palette.ink).lineLimit(4)
+            }
+            PeopleNames(ids: story.personIDs)
+            HStack {
+                if let audio = story.audioID {
+                    Button { player.toggle(audio) } label: {
+                        Label(player.playingID == audio ? "Stop" : "Listen", systemImage: player.playingID == audio ? "stop.fill" : "play.fill")
+                    }
+                    .buttonStyle(.bordered).tint(Palette.mulberry)
+                }
+                Spacer()
+                if app.canEdit { Button("Edit") { editing = true }.font(.subheadline) }
+            }
+        }
+        .cardStyle()
+        .sheet(isPresented: $editing) { NavigationStack { StoryEditor(original: story.data) } }
+    }
+}

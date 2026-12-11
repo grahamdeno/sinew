@@ -60,6 +60,10 @@ struct ScopePolicy {
         case .photo(let d):
             if d.isPrivate { return .private }
             return Self.combine(d.personIDs.map(scope(ofPerson:)))
+        case .document(let d):
+            // Medical documents stay with the keeper unless marked otherwise in a later build.
+            if d.isPrivate || d.category == .medical { return .private }
+            return Self.combine(d.personIDs.map(scope(ofPerson:)))
         case .member, .settings:
             return .core
         case .deletion:

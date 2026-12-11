@@ -90,6 +90,23 @@ extension PhotoItem {
     }
 }
 
+extension DocumentItem {
+    var data: DocumentData {
+        DocumentData(id: id, attachmentID: attachmentID, title: title, category: category, yearLabel: yearLabel,
+                     personIDs: personIDs, pageCount: pageCount, isPrivate: isPrivate)
+    }
+
+    convenience init(_ d: DocumentData) {
+        self.init(id: d.id, attachmentID: d.attachmentID, title: d.title)
+        apply(d)
+    }
+
+    func apply(_ d: DocumentData) {
+        attachmentID = d.attachmentID; title = d.title; category = d.category; yearLabel = d.yearLabel
+        personIDs = d.personIDs; pageCount = d.pageCount; isPrivate = d.isPrivate
+    }
+}
+
 extension FamilySettings {
     var data: SettingsData { SettingsData(familyName: familyName, sideAName: sideAName, sideBName: sideBName) }
     func apply(_ d: SettingsData) { familyName = d.familyName; sideAName = d.sideAName; sideBName = d.sideBName }

@@ -1,0 +1,139 @@
+import SwiftData
+import SwiftUI
+
+/// App-wide state: the database, keys, lock and sharing engine.
+@MainActor
+final class AppState: ObservableObject {
+    let container: ModelContainer
+    let lock = LockManager()
+    let identity: DeviceIdentity
+    let sync: SyncEngine
+    @Published var vault: VaultKeys?
+    @Published var pendingInvite: Invite?
+    @Published var banner: String?
+
+    init() {
+        let config = ModelConfiguration(url: StorageLocation.databaseURL, allowsSave: true, cloudKitDatabase: .none)
+        do {
+            container = try ModelContainer(for: Schema(SinewSchema.models), configurations: config)
+        } catch {
+            fatalError("Sinew couldn't open its database: \(error)")
+        }
+        StorageLocation.protectDatabaseFiles()
+        identity = (try? DeviceIdentity.loadOrCreate()) ?? DeviceIdentity.generate()
+        let vault = VaultKeys.loadFromKeychain()
+        self.vault = vault
+        AttachmentStore.shared.vault = vault
+        sync = SyncEngine(store: FamilyStore(context: container.mainContext), identity: identity, vault: vault)
+    }
+
+    var store: FamilyStore { FamilyStore(context: container.mainContext) }
+    var settings: FamilySettings? { store.settings() }
+    var link: FamilyLink? { store.link() }
+
+    /// Keeper unless this phone joined someone else's family.
+    var role: Role { link?.role ?? .keeper }
+    var isKeeper: Bool { role == .keeper }
+    var canEdit: Bool { role != .viewer }
+    var isSetUp: Bool { vault != nil && (settings != nil || link != nil) }
+    var isWaitingToJoin: Bool { link != nil && link?.role != .keeper && settings == nil }
+
+    var settingsData: SettingsData {
+        settings?.data ?? SettingsData(familyName: "Family", sideAName: "Mom's side", sideBName: "Dad's side")
+    }
+
+    var keeperPersonID: UUID? {
+        if let id = settings?.keeperID { return id }
+        if let link, let me = store.members().first(where: { $0.memberID == identity.memberID }) { _ = link; return me.personID }
+        return nil
+    }
+
+    // MARK: Setup
+
+    func createVault() throws -> VaultKeys {
+        let v = VaultKeys(seed: VaultKeys.generateSeed())
+        try v.saveToKeychain()
+        vault = v
+        AttachmentStore.shared.vault = v
+        sync.vault = v
+        return v
+    }
+
+    func adopt(_ v: VaultKeys) throws {
+        try v.saveToKeychain()
+        vault = v
+        AttachmentStore.shared.vault = v
+        sync.vault = v
+    }
+
+    func startFamily(familyName: String, myGivenName: String, myFamilyName: String, sideA: String, sideB: String) {
+        let me = Person(givenName: myGivenName, familyName: myFamilyName, side: .core)
+        container.mainContext.insert(me)
+        let s = FamilySettings(familyName: familyName, sideAName: sideA, sideBName: sideB, keeperID: me.id)
+        container.mainContext.insert(s)
+        try? container.mainContext.save()
+        objectWillChange.send()
+    }
+
+    // MARK: Saving changes
+
+    /// The one way screens save a change. The keeper's edits are stored and published; a contributor's become a
+    /// suggestion for the keeper; viewers can't edit.
+    func commit(_ payload: RecordPayload, note: String = "") async -> Bool {
+        switch role {
+        case .keeper:
+            store.apply(payload)
+            schedulePublish()
+            return true
+        case .contributor:
+            await sync.suggest(payload, note: note)
+            if sync.lastError == nil { banner = "Sent to the keeper for approval." }
+            return sync.lastError == nil
+        case .viewer:
+            return false
+        }
+    }
+
+    private var publishTask: Task<Void, Never>?
+
+    func schedulePublish() {
+        guard link != nil, isKeeper, SyncEngine.isAvailable else { return }
+        publishTask?.cancel()
+        publishTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            await sync.publishNow()
+        }
+    }
+
+    func becameActive() async {
+        if lock.isLocked { await lock.unlock() }
+        await refreshSharing()
+    }
+
+    func refreshSharing() async {
+        guard SyncEngine.isAvailable, link != nil else { return }
+        if isKeeper {
+            await sync.refreshInbox()
+        } else {
+            let result = await sync.pull()
+            if result == .removed { banner = "You're no longer part of this family record. Your copy was removed." }
+            objectWillChange.send()
+        }
+    }
+
+    func handle(url: URL) {
+        if let invite = Invite(url: url) { pendingInvite = invite }
+    }
+
+    /// Erases everything on this phone, including keys. Used by "Erase this phone's copy".
+    func eraseAll() {
+        store.eraseSharedCopy()
+        ScopeKeyring.eraseAll()
+        Keychain.delete(VaultKeys.seedAccount)
+        vault = nil
+        AttachmentStore.shared.vault = nil
+        sync.vault = nil
+        objectWillChange.send()
+    }
+}

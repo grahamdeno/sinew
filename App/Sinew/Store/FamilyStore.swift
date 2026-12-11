@@ -13,6 +13,7 @@ struct FamilyStore {
     func conditions() -> [Condition] { (try? context.fetch(FetchDescriptor<Condition>())) ?? [] }
     func stories() -> [Story] { (try? context.fetch(FetchDescriptor<Story>())) ?? [] }
     func photos() -> [PhotoItem] { (try? context.fetch(FetchDescriptor<PhotoItem>())) ?? [] }
+    func documents() -> [DocumentItem] { (try? context.fetch(FetchDescriptor<DocumentItem>())) ?? [] }
     func members() -> [MemberProfile] { (try? context.fetch(FetchDescriptor<MemberProfile>())) ?? [] }
     func link() -> FamilyLink? { try? context.fetch(FetchDescriptor<FamilyLink>()).first }
 
@@ -32,6 +33,7 @@ struct FamilyStore {
         out += conditions().map { .condition($0.data) }
         out += stories().map { .story($0.data) }
         out += photos().map { .photo($0.data) }
+        out += documents().map { .document($0.data) }
         out += members().map { .member(MemberData(memberID: $0.memberID, name: $0.name, role: $0.role, scopes: $0.scopes,
                                                   personID: $0.personID)) }
         return out
@@ -58,6 +60,10 @@ struct FamilyStore {
             let id = d.id
             if let p = try? context.fetch(FetchDescriptor<PhotoItem>(predicate: #Predicate { $0.id == id })).first { p.apply(d) }
             else { context.insert(PhotoItem(d)) }
+        case .document(let d):
+            let id = d.id
+            if let p = try? context.fetch(FetchDescriptor<DocumentItem>(predicate: #Predicate { $0.id == id })).first { p.apply(d) }
+            else { context.insert(DocumentItem(d)) }
         case .member(let d):
             let id = d.memberID
             if let m = try? context.fetch(FetchDescriptor<MemberProfile>(predicate: #Predicate { $0.memberID == id })).first {
@@ -101,6 +107,11 @@ struct FamilyStore {
                 AttachmentStore.shared.remove(p.attachmentID)
                 context.delete(p)
             }
+        case .document:
+            for d in documents() where d.id == uuid {
+                AttachmentStore.shared.remove(d.attachmentID)
+                context.delete(d)
+            }
         case .member:
             members().filter { "member-\($0.memberID)" == recordID }.forEach { context.delete($0) }
         case .settings:
@@ -112,12 +123,14 @@ struct FamilyStore {
     /// Removes everything family-related from this phone, used when a relative leaves or is removed.
     func eraseSharedCopy() {
         for p in photos() { AttachmentStore.shared.remove(p.attachmentID) }
+        for d in documents() { AttachmentStore.shared.remove(d.attachmentID) }
         for s in stories() { if let a = s.audioID { AttachmentStore.shared.remove(a) } }
         try? context.delete(model: Person.self)
         try? context.delete(model: Relationship.self)
         try? context.delete(model: Condition.self)
         try? context.delete(model: Story.self)
         try? context.delete(model: PhotoItem.self)
+        try? context.delete(model: DocumentItem.self)
         try? context.delete(model: MemberProfile.self)
         try? context.delete(model: SyncRecord.self)
         try? context.delete(model: SyncedBlob.self)

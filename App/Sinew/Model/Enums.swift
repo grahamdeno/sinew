@@ -58,6 +58,33 @@ enum ConditionCategory: String, Codable, CaseIterable, Identifiable {
 
 enum StoryKind: String, Codable { case written, voice }
 
+enum DocumentCategory: String, Codable, CaseIterable, Identifiable {
+    case birthMarriage, military, property, medical, legal, immigration, other
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .birthMarriage: return "Birth and marriage"
+        case .military: return "Military"
+        case .property: return "Deeds and property"
+        case .medical: return "Medical"
+        case .legal: return "Wills and legal"
+        case .immigration: return "Immigration"
+        case .other: return "Other"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .birthMarriage: return "heart.text.square"
+        case .military: return "star.square"
+        case .property: return "house"
+        case .medical: return "cross.case"
+        case .legal: return "scroll"
+        case .immigration: return "globe.americas"
+        case .other: return "doc"
+        }
+    }
+}
+
 enum HealthSharing: String, Codable, CaseIterable, Identifiable {
     /// Private for core people and minors; otherwise shared with that person's side.
     case automatic

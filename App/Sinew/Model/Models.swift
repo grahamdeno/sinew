@@ -225,6 +225,40 @@ enum IDList {
     }
 }
 
+/// A scanned or imported document in the vault. Stored sealed, like photos.
+@Model
+final class DocumentItem {
+    @Attribute(.unique) var id: UUID
+    var attachmentID: UUID
+    var title: String
+    var categoryRaw: String
+    var yearLabel: String
+    var personIDsRaw: String
+    var pageCount: Int
+    var isPrivate: Bool = false
+    var createdAt: Date
+
+    init(id: UUID = UUID(), attachmentID: UUID, title: String, category: DocumentCategory = .other) {
+        self.id = id
+        self.attachmentID = attachmentID
+        self.title = title
+        self.categoryRaw = category.rawValue
+        self.yearLabel = ""
+        self.personIDsRaw = ""
+        self.pageCount = 1
+        self.createdAt = .now
+    }
+
+    var category: DocumentCategory {
+        get { DocumentCategory(rawValue: categoryRaw) ?? .other }
+        set { categoryRaw = newValue.rawValue }
+    }
+    var personIDs: [UUID] {
+        get { IDList.decode(personIDsRaw) }
+        set { personIDsRaw = IDList.encode(newValue) }
+    }
+}
+
 // MARK: Sharing state (local only)
 
 /// This device's link to a shared family. One per device in build 1.
@@ -357,7 +391,7 @@ enum SuggestionStatus: String, Codable { case waiting, sent, approved, declined,
 
 enum SinewSchema {
     static let models: [any PersistentModel.Type] = [
-        FamilySettings.self, Person.self, Relationship.self, Condition.self, Story.self, PhotoItem.self,
+        FamilySettings.self, Person.self, Relationship.self, Condition.self, Story.self, PhotoItem.self, DocumentItem.self,
         FamilyLink.self, MemberProfile.self, SyncRecord.self, SyncedBlob.self, SuggestionItem.self,
     ]
 }

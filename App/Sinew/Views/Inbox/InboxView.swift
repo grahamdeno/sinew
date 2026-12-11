@@ -1,0 +1,150 @@
+import SwiftData
+import SwiftUI
+
+/// Screen 9: the approval inbox. On the keeper's phone, suggestions to approve; on a relative's, what they sent.
+struct InboxView: View {
+    @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var sync: SyncEngine
+    @Query(sort: \SuggestionItem.createdAt, order: .reverse) private var items: [SuggestionItem]
+
+    private var waiting: [SuggestionItem] { items.filter { $0.isIncoming && $0.status == .waiting } }
+    private var sent: [SuggestionItem] { items.filter { !$0.isIncoming } }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ScreenTitle(text: "Inbox")
+                if app.isKeeper {
+                    Text("Nothing joins the family record until you approve it.").font(.subheadline).foregroundStyle(Palette.muted)
+                    if app.link == nil {
+                        SharingIntroCard()
+                    } else if waiting.isEmpty {
+                        EmptyStateView(symbol: "tray", title: "All caught up", message: "Suggestions from relatives appear here.")
+                    }
+                    ForEach(waiting) { SuggestionCard(item: $0) }
+                } else {
+                    Text("What you've suggested to the keeper.").font(.subheadline).foregroundStyle(Palette.muted)
+                    if sent.isEmpty { EmptyStateView(symbol: "paperplane", title: "Nothing sent yet", message: "Add a story, photo or detail and it comes here until the keeper approves it.") }
+                    ForEach(sent) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack { Tag(text: item.payload?.kindLabel ?? "Item", kind: .plum); Spacer(); Text(item.createdAt, style: .relative).font(.caption).foregroundStyle(Palette.muted) }
+                            Text(item.payload?.summary ?? "").font(.headline).foregroundStyle(Palette.ink)
+                            Text("Sent to the keeper").font(.caption).foregroundStyle(Palette.muted)
+                        }
+                        .cardStyle()
+                    }
+                }
+                if let e = sync.lastError { Text(e).font(.footnote).foregroundStyle(Palette.rosewood) }
+            }
+            .padding(20)
+        }
+        .screenBackground()
+        .refreshable { await app.refreshSharing() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape") }
+            }
+        }
+    }
+}
+
+struct SharingIntroCard: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Invite your family").font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.plumNoir)
+            Text("Relatives can add what they know. You approve each addition before it joins the record.")
+                .font(.subheadline).foregroundStyle(Palette.ink)
+            NavigationLink { MembersView() } label: { Text("Set up family sharing") }
+                .buttonStyle(PrimaryButtonStyle())
+        }
+        .cardStyle()
+    }
+}
+
+struct SuggestionCard: View {
+    @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var sync: SyncEngine
+    let item: SuggestionItem
+    @State private var editing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(item.authorName).font(.headline).foregroundStyle(Palette.ink)
+                Spacer()
+                Text(item.createdAt, style: .relative).font(.caption).foregroundStyle(Palette.muted)
+            }
+            if let p = item.payload {
+                HStack { Tag(text: (p.isDeletion ? "Remove " : "New ") + p.kindLabel.lowercased(), kind: .gold); Spacer() }
+                Text(p.summary).font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
+                detail(p)
+                AudienceLabel(scope: app.store.policy.scope(for: p), settings: app.settingsData)
+            }
+            if !item.note.isEmpty { Text("“\(item.note)”").font(.subheadline).italic().foregroundStyle(Palette.muted) }
+            HStack(spacing: 10) {
+                Button("Decline") { Task { await sync.decline(item) } }.buttonStyle(SecondaryButtonStyle())
+                if item.payload.map({ !$0.isDeletion }) == true { Button("Edit") { editing = true }.buttonStyle(SecondaryButtonStyle()) }
+                Button("Approve") { Task { await sync.approve(item) } }.buttonStyle(GoldButtonStyle())
+            }
+            .disabled(sync.isSyncing)
+        }
+        .cardStyle()
+        .sheet(isPresented: $editing) {
+            if let p = item.payload { NavigationStack { SuggestionEditView(item: item, payload: p) } }
+        }
+    }
+
+    @ViewBuilder private func detail(_ p: RecordPayload) -> some View {
+        switch p {
+        case .story(let d):
+            if !d.body.isEmpty { Text("“\(d.body)”").font(.subheadline).italic().lineLimit(4).foregroundStyle(Palette.ink) }
+            if d.audioID != nil { Text("Voice story, \(Int(d.durationSeconds / 60)) min").font(.caption).foregroundStyle(Palette.muted) }
+        case .person(let d):
+            Text([d.birthYear.map { "Born \($0)" }, d.birthPlace.isEmpty ? nil : d.birthPlace].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(Palette.muted)
+        case .condition(let d):
+            Text([d.category.label, d.ageAtOnset.map { "age \($0)" }, d.confidence.label].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(Palette.muted)
+        default:
+            EmptyView()
+        }
+    }
+}
+
+/// The keeper edits a suggestion before approving it.
+struct SuggestionEditView: View {
+    @EnvironmentObject private var sync: SyncEngine
+    @Environment(\.dismiss) private var dismiss
+    let item: SuggestionItem
+    @State var payload: RecordPayload
+
+    var body: some View {
+        Form {
+            switch payload {
+            case .person(let d):
+                TextField("First name", text: Binding(get: { d.givenName }, set: { var x = d; x.givenName = $0; payload = .person(x) }))
+                TextField("Last name", text: Binding(get: { d.familyName }, set: { var x = d; x.familyName = $0; payload = .person(x) }))
+                TextField("Notes", text: Binding(get: { d.notes }, set: { var x = d; x.notes = $0; payload = .person(x) }), axis: .vertical)
+            case .story(let d):
+                TextField("Title", text: Binding(get: { d.title }, set: { var x = d; x.title = $0; payload = .story(x) }))
+                TextField("Story", text: Binding(get: { d.body }, set: { var x = d; x.body = $0; payload = .story(x) }), axis: .vertical)
+            case .condition(let d):
+                TextField("Condition", text: Binding(get: { d.name }, set: { var x = d; x.name = $0; payload = .condition(x) }))
+            case .photo(let d):
+                TextField("Caption", text: Binding(get: { d.caption }, set: { var x = d; x.caption = $0; payload = .photo(x) }))
+            case .document(let d):
+                TextField("Title", text: Binding(get: { d.title }, set: { var x = d; x.title = $0; payload = .document(x) }))
+            default:
+                Text("This kind of item can be approved or declined as sent.")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .screenBackground()
+        .navigationTitle("Edit, then approve")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) { Button("Approve") { Task { await sync.approve(item, payload: payload); dismiss() } } }
+        }
+    }
+}

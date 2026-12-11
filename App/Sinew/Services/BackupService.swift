@@ -42,6 +42,7 @@ enum BackupService {
     static func make(store: FamilyStore, vault: VaultKeys) throws -> Data {
         var attachments: [String: Data] = [:]
         for p in store.photos() { if let d = try? AttachmentStore.shared.load(p.attachmentID) { attachments[p.attachmentID.uuidString] = d } }
+        for d in store.documents() { if let data = try? AttachmentStore.shared.load(d.attachmentID) { attachments[d.attachmentID.uuidString] = data } }
         for s in store.stories() {
             if let a = s.audioID, let d = try? AttachmentStore.shared.load(a) { attachments[a.uuidString] = d }
         }

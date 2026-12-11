@@ -68,6 +68,18 @@ struct PhotoData: Codable, Equatable {
     var blob: BlobRef?
 }
 
+struct DocumentData: Codable, Equatable {
+    var id: UUID = UUID()
+    var attachmentID: UUID = UUID()
+    var title = ""
+    var category: DocumentCategory = .other
+    var yearLabel = ""
+    var personIDs: [UUID] = []
+    var pageCount = 1
+    var isPrivate = false
+    var blob: BlobRef?
+}
+
 struct MemberData: Codable, Equatable {
     var memberID: String
     var name: String
@@ -83,7 +95,7 @@ struct SettingsData: Codable, Equatable {
 }
 
 enum RecordType: String, Codable {
-    case person, relationship, condition, story, photo, member, settings
+    case person, relationship, condition, story, photo, document, member, settings
 }
 
 /// `type` travels inside the ciphertext (protocol 1.1, item 11).
@@ -93,6 +105,7 @@ enum RecordPayload: Codable, Equatable {
     case condition(ConditionData)
     case story(StoryData)
     case photo(PhotoData)
+    case document(DocumentData)
     case member(MemberData)
     case settings(SettingsData)
     case deletion(type: RecordType, recordID: String)
@@ -106,6 +119,7 @@ enum RecordPayload: Codable, Equatable {
         case .condition(let d): return d.id.uuidString
         case .story(let d): return d.id.uuidString
         case .photo(let d): return d.id.uuidString
+        case .document(let d): return d.id.uuidString
         case .member(let d): return "member-\(d.memberID)"
         case .settings: return Self.settingsRecordID
         case .deletion(_, let id): return id
@@ -119,6 +133,7 @@ enum RecordPayload: Codable, Equatable {
         case .condition: return .condition
         case .story: return .story
         case .photo: return .photo
+        case .document: return .document
         case .member: return .member
         case .settings: return .settings
         case .deletion(let t, _): return t
@@ -135,6 +150,7 @@ enum RecordPayload: Codable, Equatable {
         case .condition(let d): return d.name
         case .story(let d): return d.title.isEmpty ? "A story" : d.title
         case .photo(let d): return d.caption.isEmpty ? "A photo" : d.caption
+        case .document(let d): return d.title.isEmpty ? "A document" : d.title
         case .member(let d): return d.name
         case .settings(let d): return d.familyName
         case .deletion: return "Remove an item"
@@ -148,6 +164,7 @@ enum RecordPayload: Codable, Equatable {
         case .condition: return "Health"
         case .story: return "Story"
         case .photo: return "Photo"
+        case .document: return "Document"
         case .member: return "Member"
         case .settings: return "Family"
         }
@@ -168,6 +185,7 @@ enum RecordPayload: Codable, Equatable {
         case .condition: self = .condition(try c.decode(ConditionData.self, forKey: .data))
         case .story: self = .story(try c.decode(StoryData.self, forKey: .data))
         case .photo: self = .photo(try c.decode(PhotoData.self, forKey: .data))
+        case .document: self = .document(try c.decode(DocumentData.self, forKey: .data))
         case .member: self = .member(try c.decode(MemberData.self, forKey: .data))
         case .settings: self = .settings(try c.decode(SettingsData.self, forKey: .data))
         }
@@ -183,6 +201,7 @@ enum RecordPayload: Codable, Equatable {
         case .condition(let d): try c.encode(d, forKey: .data)
         case .story(let d): try c.encode(d, forKey: .data)
         case .photo(let d): try c.encode(d, forKey: .data)
+        case .document(let d): try c.encode(d, forKey: .data)
         case .member(let d): try c.encode(d, forKey: .data)
         case .settings(let d): try c.encode(d, forKey: .data)
         case .deletion: try c.encode(true, forKey: .deleted)

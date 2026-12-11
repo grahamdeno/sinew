@@ -1,0 +1,85 @@
+import SwiftData
+import SwiftUI
+
+struct RootView: View {
+    @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var lock: LockManager
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Group {
+                if !app.isSetUp {
+                    WelcomeView()
+                } else if app.isWaitingToJoin {
+                    JoinWaitingView()
+                } else {
+                    MainTabs()
+                }
+            }
+            if let banner = app.banner {
+                BannerView(text: banner)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task {
+                        try? await Task.sleep(for: .seconds(3))
+                        withAnimation { app.banner = nil }
+                    }
+            }
+            if lock.isLocked && app.isSetUp {
+                LockedView()
+            }
+        }
+        .screenBackground()
+        .task { await app.becameActive() }
+        .sheet(item: Binding(get: { app.isSetUp ? nil : app.pendingInvite.map(InviteBox.init) },
+                             set: { if $0 == nil { app.pendingInvite = nil } })) { box in
+            NavigationStack { JoinFamilyView(prefilled: box.invite) }
+        }
+    }
+}
+
+struct InviteBox: Identifiable {
+    let invite: Invite
+    var id: String { invite.inviteID }
+}
+
+struct MainTabs: View {
+    @EnvironmentObject private var app: AppState
+    @Query private var suggestions: [SuggestionItem]
+
+    private var waiting: Int { suggestions.filter { $0.isIncoming && $0.status == .waiting }.count }
+
+    var body: some View {
+        TabView {
+            NavigationStack { TreeView() }
+                .tabItem { Label("Family", systemImage: "tree") }
+            NavigationStack { MemoriesView() }
+                .tabItem { Label("Memories", systemImage: "book.closed") }
+            NavigationStack { VaultView() }
+                .tabItem { Label("Vault", systemImage: "lock.doc") }
+            NavigationStack { HealthView() }
+                .tabItem { Label("Health", systemImage: "heart.text.square") }
+            NavigationStack { InboxView() }
+                .tabItem { Label("Inbox", systemImage: "tray") }
+                .badge(app.isKeeper ? waiting : 0)
+        }
+    }
+}
+
+struct LockedView: View {
+    @EnvironmentObject private var lock: LockManager
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(Palette.antiqueGold)
+                .accessibilityHidden(true)
+            Text("Sinew is locked").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(.white)
+            if let e = lock.lastError { Text(e).foregroundStyle(Palette.orchidMist) }
+            Button("Unlock with \(lock.biometryName)") { Task { await lock.unlock() } }
+                .buttonStyle(GoldButtonStyle())
+                .padding(.horizontal, 48)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.nightPlum.ignoresSafeArea())
+    }
+}

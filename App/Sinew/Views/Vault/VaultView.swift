@@ -1,0 +1,220 @@
+import PDFKit
+import PhotosUI
+import SwiftData
+import SwiftUI
+import VisionKit
+
+/// Screen 6: the documents vault. Scans become PDFs, sealed on this iPhone.
+struct VaultView: View {
+    @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var lock: LockManager
+    @Query(sort: \DocumentItem.createdAt, order: .reverse) private var documents: [DocumentItem]
+    @State private var scanning = false
+    @State private var newDocument: DocumentData?
+    @State private var category: DocumentCategory?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ScreenTitle(text: "Vault")
+                Label("\(lock.lockEnabled ? "Unlocked with \(lock.biometryName)" : "Lock is off") · \(documents.count) documents",
+                      systemImage: "lock.open.fill")
+                    .font(.subheadline).foregroundStyle(Palette.muted)
+                if app.canEdit {
+                    Button { scanning = true } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "doc.viewfinder").font(.title).foregroundStyle(Palette.antiqueGold)
+                            VStack(alignment: .leading) {
+                                Text("Scan a document").font(.headline).foregroundStyle(.white)
+                                Text("Edges and glare are fixed on this iPhone, then sealed.").font(.caption).foregroundStyle(Palette.orchidMist)
+                            }
+                            Spacer()
+                        }
+                        .padding(16)
+                        .background(Palette.plumNoir, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .disabled(!VNDocumentCameraViewController.isSupported)
+                }
+                SectionLabel(text: "Browse")
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ForEach(DocumentCategory.allCases) { c in
+                        let count = documents.filter { $0.category == c }.count
+                        Button { category = c } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Image(systemName: c.symbol).foregroundStyle(Palette.mulberry)
+                                Text(c.label).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).multilineTextAlignment(.leading)
+                                Text("\(count) document\(count == 1 ? "" : "s")").font(.caption).foregroundStyle(Palette.muted)
+                            }
+                            .cardStyle()
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                if !documents.isEmpty {
+                    SectionLabel(text: "Recently added")
+                    ForEach(documents.prefix(10)) { DocumentRow(document: $0) }
+                }
+            }
+            .padding(20)
+        }
+        .screenBackground()
+        .sheet(isPresented: $scanning) {
+            DocumentScanner { pdf, pages in
+                scanning = false
+                if let pdf, let id = try? AttachmentStore.shared.save(pdf) {
+                    newDocument = DocumentData(attachmentID: id, pageCount: pages)
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(item: $newDocument) { d in NavigationStack { DocumentEditor(draft: d, isNew: true) } }
+        .navigationDestination(item: $category) { c in DocumentList(category: c) }
+    }
+}
+
+extension DocumentData: Identifiable {}
+extension PhotoData: Identifiable {}
+
+struct DocumentList: View {
+    let category: DocumentCategory
+    @Query(sort: \DocumentItem.createdAt, order: .reverse) private var documents: [DocumentItem]
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                let list = documents.filter { $0.category == category }
+                if list.isEmpty { EmptyStateView(symbol: category.symbol, title: "Nothing here yet", message: "Scanned documents in this category appear here.") }
+                ForEach(list) { DocumentRow(document: $0) }
+            }
+            .padding(20)
+        }
+        .screenBackground()
+        .navigationTitle(category.label)
+    }
+}
+
+struct DocumentRow: View {
+    @EnvironmentObject private var app: AppState
+    let document: DocumentItem
+    @State private var viewing = false
+    @State private var editing = false
+
+    var body: some View {
+        Button { viewing = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: document.category.symbol).font(.title3).foregroundStyle(Palette.mulberry)
+                    .frame(width: 40, height: 40).background(Palette.plumTint, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(document.title.isEmpty ? "Untitled document" : document.title).font(.headline).foregroundStyle(Palette.ink)
+                    Text([document.category.label, document.yearLabel].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                if document.isPrivate || document.category == .medical { Tag(text: "Only you") }
+            }
+            .cardStyle(padding: 12)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { if app.canEdit { Button("Edit details", systemImage: "pencil") { editing = true } } }
+        .sheet(isPresented: $viewing) { NavigationStack { DocumentViewer(document: document) } }
+        .sheet(isPresented: $editing) { NavigationStack { DocumentEditor(draft: document.data, isNew: false) } }
+    }
+}
+
+/// Shows a sealed PDF from memory; nothing plain is written to disk.
+struct DocumentViewer: View {
+    @Environment(\.dismiss) private var dismiss
+    let document: DocumentItem
+    var body: some View {
+        PDFKitView(data: try? AttachmentStore.shared.load(document.attachmentID))
+            .navigationTitle(document.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+    }
+}
+
+struct PDFKitView: UIViewRepresentable {
+    let data: Data?
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView()
+        v.autoScales = true
+        if let data { v.document = PDFDocument(data: data) }
+        return v
+    }
+    func updateUIView(_ view: PDFView, context: Context) {}
+}
+
+struct DocumentEditor: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State var draft: DocumentData
+    let isNew: Bool
+    @State private var note = ""
+    @State private var confirmDelete = false
+
+    var body: some View {
+        Form {
+            Section("Document") {
+                TextField("Title, for example Birth certificate", text: $draft.title)
+                Picker("Category", selection: $draft.category) { ForEach(DocumentCategory.allCases) { Text($0.label).tag($0) } }
+                TextField("Year", text: $draft.yearLabel)
+                NavigationLink { PeoplePicker(selection: $draft.personIDs) } label: {
+                    LabeledContent("About", value: draft.personIDs.isEmpty ? "Choose" : "\(draft.personIDs.count) people")
+                }
+            }
+            Section {
+                if app.isKeeper { Toggle("Only me", isOn: $draft.isPrivate) }
+                AudienceLabel(scope: app.store.policy.scope(for: .document(draft)), settings: app.settingsData)
+            } footer: {
+                if draft.category == .medical { Text("Medical documents always stay with you in this version.") }
+            }
+            if app.role == .contributor { Section { TextField("Note for the keeper (optional)", text: $note) } }
+            if !isNew && app.canEdit { Section { Button("Delete document", role: .destructive) { confirmDelete = true } } }
+        }
+        .scrollContentBackground(.hidden)
+        .screenBackground()
+        .navigationTitle(isNew ? "New document" : "Edit document")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { if isNew { AttachmentStore.shared.remove(draft.attachmentID) }; dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(app.role == .contributor ? "Suggest" : "Save") { Task { if await app.commit(.document(draft), note: note) { dismiss() } } }
+            }
+        }
+        .confirmationDialog("Delete this document?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                Task { if await app.commit(.deletion(type: .document, recordID: draft.id.uuidString), note: note) { dismiss() } }
+            }
+        }
+    }
+}
+
+/// VisionKit's document camera, returning the pages as one PDF.
+struct DocumentScanner: UIViewControllerRepresentable {
+    let onFinish: (Data?, Int) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onFinish: onFinish) }
+
+    func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
+        let c = VNDocumentCameraViewController()
+        c.delegate = context.coordinator
+        return c
+    }
+    func updateUIViewController(_ controller: VNDocumentCameraViewController, context: Context) {}
+
+    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+        let onFinish: (Data?, Int) -> Void
+        init(onFinish: @escaping (Data?, Int) -> Void) { self.onFinish = onFinish }
+
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+            let pdf = PDFDocument()
+            for i in 0..<scan.pageCount {
+                if let page = PDFPage(image: scan.imageOfPage(at: i)) { pdf.insert(page, at: pdf.pageCount) }
+            }
+            onFinish(pdf.dataRepresentation(), scan.pageCount)
+        }
+        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) { onFinish(nil, 0) }
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) { onFinish(nil, 0) }
+    }
+}

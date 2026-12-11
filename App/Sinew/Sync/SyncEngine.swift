@@ -282,6 +282,9 @@ final class SyncEngine: ObservableObject {
         case .story(var d):
             if let a = d.audioID { d.audioBlob = try await blobRef(for: a, relay: relay) }
             return .story(d)
+        case .document(var d):
+            d.blob = try await blobRef(for: d.attachmentID, relay: relay)
+            return .document(d)
         default:
             return payload
         }
@@ -360,6 +363,9 @@ final class SyncEngine: ObservableObject {
         case .story(var d):
             if let ref = d.audioBlob, let a = d.audioID { try await importBlob(ref, as: a, relay: relay); d.audioBlob = nil }
             return .story(d)
+        case .document(var d):
+            if let ref = d.blob { try await importBlob(ref, as: d.attachmentID, relay: relay); d.blob = nil }
+            return .document(d)
         default:
             return payload
         }
@@ -388,7 +394,7 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    func safetyCode(for invite: Invite) -> String? {
+    func safetyCode() -> String? {
         guard let link, let first = chain(link).first,
               let m = try? WireJSON.decode(Manifest.self, first.body), let keeper = m.member(first.by) else { return nil }
         return JoinRequest.safetyCode(keeperSignPub: keeper.signPub, memberSignPub: identity.signPub)
