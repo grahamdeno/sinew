@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 
 /// A one-page family health summary to show a doctor. It leaves encryption, so the screen warns first.
+@MainActor
 enum DoctorSummary {
     struct Row { var relation: String; var name: String; var condition: String; var onset: String; var note: String }
 

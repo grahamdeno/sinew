@@ -30,12 +30,14 @@ struct TreeView: View {
         }
     }
 
-    private var rows: [(Int, [Person])] {
-        guard let rootID else { return [(0, visible)] }
+    struct Row: Identifiable { let id: Int; let members: [Person] }
+
+    private var rows: [Row] {
+        guard let rootID else { return [Row(id: 0, members: visible)] }
         let gens = graph.generations(from: rootID)
         let grouped = Dictionary(grouping: visible) { gens[$0.id] ?? 99 }
         return grouped.keys.sorted().map { g in
-            (g, grouped[g]!.sorted { ($0.side.rawValue, $0.birthYear ?? 9999, $0.givenName) < ($1.side.rawValue, $1.birthYear ?? 9999, $1.givenName) })
+            Row(id: g, members: grouped[g]!.sorted { ($0.side.rawValue, $0.birthYear ?? 9999, $0.givenName) < ($1.side.rawValue, $1.birthYear ?? 9999, $1.givenName) })
         }
     }
 
@@ -61,7 +63,8 @@ struct TreeView: View {
                 if people.isEmpty {
                     EmptyStateView(symbol: "tree", title: "Your tree starts here", message: "Add yourself, then parents and grandparents.")
                 }
-                ForEach(rows, id: \.0) { gen, members in
+                ForEach(rows) { row in
+                    let gen = row.id, members = row.members
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel(text: label(gen))
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -94,7 +97,6 @@ struct TreeView: View {
         .screenBackground()
         .searchable(text: $search, prompt: "Search the family")
         .navigationTitle("Family")
-        .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(for: UUID.self) { PersonView(personID: $0) }
         .sheet(isPresented: $adding) { NavigationStack { PersonEditor(original: nil) } }
         .refreshable { await app.refreshSharing() }

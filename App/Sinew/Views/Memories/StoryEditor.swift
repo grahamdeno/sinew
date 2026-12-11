@@ -69,7 +69,7 @@ struct StoryEditor: View {
                             Button {
                                 Task {
                                     if recorder.isRecording {
-                                        if let (id, duration) = recorder.stop() { draft.audioID = id; draft.durationSeconds = duration }
+                                        if case let (id, duration)? = recorder.stop() { draft.audioID = id; draft.durationSeconds = duration }
                                     } else { await recorder.start() }
                                 }
                             } label: {
@@ -133,7 +133,7 @@ struct StoryEditor: View {
     }
 
     private func save() async {
-        if recorder.isRecording, let (id, d) = recorder.stop() { draft.audioID = id; draft.durationSeconds = d }
+        if recorder.isRecording, case let (id, d)? = recorder.stop() { draft.audioID = id; draft.durationSeconds = d }
         draft.kind = draft.audioID != nil ? .voice : .written
         if draft.title.isEmpty && isNew { draft.title = StoryPrompts.all[promptIndex].0 }
         if await app.commit(.story(draft), note: note) {

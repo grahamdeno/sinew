@@ -422,8 +422,8 @@ final class SyncEngine: ObservableObject {
             link.role = me.role
             link.scopes = me.scopes
             for grant in try await relay.myGrants() {
-                if let (scope, epoch, key) = try? ScopeGrant.open(grant, manifest: manifest, me: identity) {
-                    try ScopeKeyring.store(key, scope: scope, epoch: epoch)
+                if let opened = try? ScopeGrant.open(grant, manifest: manifest, me: identity) {
+                    try ScopeKeyring.store(opened.2, scope: opened.0, epoch: opened.1)
                 }
             }
             let known = Dictionary(syncRecords().map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
@@ -432,9 +432,10 @@ final class SyncEngine: ObservableObject {
                 var revs: [String: Int] = [:]
                 var payloads: [RecordPayload] = []
                 for object in try await relay.records(scope) {
-                    guard let (env, payload) = try? RecordEnvelope.open(object, manifest: manifest, keys: { s, e in
+                    guard let opened = try? RecordEnvelope.open(object, manifest: manifest, keys: { s, e in
                         ScopeKeyring.key(s, epoch: e)
-                    }), env.scope == scope else { problems += 1; continue }
+                    }), opened.0.scope == scope else { problems += 1; continue }
+                    let (env, payload) = opened
                     revs[env.recordID] = env.rev
                     let key = "\(scope.rawValue)/\(env.recordID)"
                     if let prior = known[key], prior.rev > env.rev { problems += 1; continue }
