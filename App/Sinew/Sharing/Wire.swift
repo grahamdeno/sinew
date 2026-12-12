@@ -83,7 +83,8 @@ struct ManifestMember: Codable, Equatable {
     var scopes: [Scope]
 }
 
-/// Membership only: IDs, keys, roles and scopes. No names (protocol 1.1, item 4).
+/// Membership only: IDs, keys, roles and scopes. No names (protocol 1.1, item 4). `retired` is always present
+/// (protocol 1.2, item 1).
 struct Manifest: Codable, Equatable {
     var familyID: String
     var version: Int
@@ -91,14 +92,81 @@ struct Manifest: Codable, Equatable {
     var members: [ManifestMember]
     var epochs: [String: Int]
     var recoveryPub: Data
+    var retired: [String]
 
     func member(_ id: String) -> ManifestMember? { members.first { $0.memberID == id } }
     var keepers: [ManifestMember] { members.filter { $0.role == .keeper } }
-    func epoch(_ scope: Scope) -> Int { epochs[scope.rawValue] ?? 1 }
+    /// The scope's current epoch, or nil when the scope doesn't exist. There is no default (protocol 1.2, item 1).
+    func epoch(_ scope: Scope) -> Int? { epochs[scope.rawValue] }
+    /// A scope with an epoch that isn't retired.
+    func isLive(_ scope: Scope) -> Bool { epochs[scope.rawValue] != nil && !retired.contains(scope.rawValue) }
+    var liveScopes: [Scope] { epochs.keys.compactMap(Scope.init(rawValue:)).filter(isLive).sorted() }
+    var liveLines: [Scope] { liveScopes.filter { $0.line != nil } }
     var recoveryID: String { MemberID.of(signPub: recoveryPub) }
+
+    static let maxLiveLines = 12
+    static let maxEpochs = 64
+
+    /// The first manifest of a new family (protocol 1.2, item 1).
+    static func first(familyID: String, keeper: ManifestMember, recoveryPub: Data) -> Manifest {
+        Manifest(familyID: familyID, version: 1, prevHash: "", members: [keeper],
+                 epochs: Dictionary(uniqueKeysWithValues: Scope.initial.map { ($0.rawValue, 1) }),
+                 recoveryPub: recoveryPub, retired: [])
+    }
 }
 
-/// Verifies a manifest chain from a pinned keeper key hash (protocol 1.1, item 1).
+/// The manifest rules both sides enforce (protocol 1.2, items 1, 5, 6, 7; 1.1 item 9). relay/src/room.ts
+/// `checkShape` and `checkStep` are the same rules; keep them in step.
+enum ManifestRules {
+    static func checkShape(_ m: Manifest) throws {
+        guard m.epochs.count <= Manifest.maxEpochs else { throw WireError.malformed }
+        for (s, e) in m.epochs { guard Scope(rawValue: s) != nil, e >= 1 else { throw WireError.malformed } }
+        for s in Scope.initial { guard m.epochs[s.rawValue] != nil else { throw WireError.malformed } }
+        for s in m.retired {
+            guard let scope = Scope(rawValue: s), scope.line != nil, m.epochs[s] != nil else { throw WireError.malformed }
+        }
+        guard m.liveLines.count <= Manifest.maxLiveLines else { throw WireError.malformed }
+        guard m.keepers.count == 1 else { throw WireError.malformed }
+        for member in m.members {
+            for s in member.scopes {
+                guard m.isLive(s) else { throw WireError.malformed }
+                guard s != .private || member.role == .keeper else { throw WireError.malformed }
+            }
+            guard member.role == .keeper || member.scopes.contains(.core) else { throw WireError.malformed }
+        }
+    }
+
+    static func checkFirst(_ m: Manifest) throws {
+        guard m.version == 1, m.prevHash.isEmpty, m.retired.isEmpty, m.epochs.count == Scope.initial.count,
+              Scope.initial.allSatisfy({ m.epochs[$0.rawValue] == 1 }) else { throw WireError.malformed }
+    }
+
+    static func checkStep(from cur: Manifest, to next: Manifest, byRecovery: Bool) throws {
+        for (s, e) in cur.epochs {
+            guard let n = next.epochs[s], n >= e else { throw WireError.rollback }
+        }
+        for s in cur.retired { guard next.retired.contains(s) else { throw WireError.rollback } }
+        // Anyone who loses a scope (removed, or a line taken away) means a new key for that scope.
+        for old in cur.members {
+            let now = next.member(old.memberID)
+            for s in old.scopes {
+                let lost = now.map { !$0.scopes.contains(s) } ?? true
+                let retiring = next.retired.contains(s.rawValue) && !cur.retired.contains(s.rawValue)
+                if lost && !retiring && next.epochs[s.rawValue] == cur.epochs[s.rawValue] { throw WireError.malformed }
+            }
+        }
+        if byRecovery {
+            func others(_ m: Manifest) -> [ManifestMember] { m.members.filter { $0.role != .keeper }.sorted { $0.memberID < $1.memberID } }
+            guard others(cur) == others(next), next.recoveryPub == cur.recoveryPub else { throw WireError.malformed }
+            for (s, e) in cur.epochs where !cur.retired.contains(s) {
+                guard let n = next.epochs[s], n > e else { throw WireError.malformed }
+            }
+        }
+    }
+}
+
+/// Verifies a manifest chain from a pinned keeper key hash (protocol 1.1, item 1), applying the 1.2 rules to every
+/// version and every step.
 enum ManifestChain {
     /// - Parameters:
     ///   - pin: SHA-256 hex of the founding keeper's signing key, from the invite QR or this device.
@@ -113,24 +181,35 @@ enum ManifestChain {
                     throw WireError.brokenChain
                 }
                 let manifest: Manifest
+                let byRecovery: Bool
                 if let signer = prev.member(object.by), signer.role == .keeper {
                     manifest = try object.verified(Manifest.self, signPub: signer.signPub)
+                    byRecovery = false
                 } else if object.by == prev.recoveryID {
                     manifest = try object.verified(Manifest.self, signPub: prev.recoveryPub)
+                    byRecovery = true
                 } else {
                     throw WireError.unknownSigner
                 }
+                try ManifestRules.checkShape(manifest)
+                try ManifestRules.checkStep(from: prev, to: manifest, byRecovery: byRecovery)
                 previous = (manifest, object)
             } else {
                 guard unverified.version == 1, unverified.prevHash.isEmpty,
                       let founder = unverified.member(object.by), founder.role == .keeper,
                       founder.signPub.sha256.hex == pin else { throw WireError.brokenChain }
-                previous = (try object.verified(Manifest.self, signPub: founder.signPub), object)
+                let manifest = try object.verified(Manifest.self, signPub: founder.signPub)
+                try ManifestRules.checkShape(manifest)
+                try ManifestRules.checkFirst(manifest)
+                previous = (manifest, object)
             }
         }
         guard let last = previous?.0 else { throw WireError.malformed }
         return last
     }
+
+    /// The keeper's signing key in a verified manifest: the safety code uses the current keeper on both phones (CR-22).
+    static func keeperSignPub(_ manifest: Manifest) -> Data? { manifest.keepers.first?.signPub }
 }
 
 // MARK: Scope keys
@@ -160,6 +239,8 @@ struct ScopeGrant: Codable, Equatable {
         let grant = try object.verified(ScopeGrant.self, signPub: signer.signPub)
         guard grant.familyID == manifest.familyID else { throw WireError.wrongFamily }
         guard grant.memberID == me.memberID else { throw WireError.notForMe }
+        guard manifest.isLive(grant.scope), let current = manifest.epoch(grant.scope), grant.epoch >= 1,
+              grant.epoch <= current else { throw WireError.malformed }
         let raw = try HPKESeal.open(grant.sealed, with: me.agreement,
                                     info: info(familyID: grant.familyID, scope: grant.scope, epoch: grant.epoch,
                                                memberID: grant.memberID))
@@ -196,12 +277,16 @@ struct RecordEnvelope: Codable, Equatable {
         guard let signer = manifest.member(object.by), signer.role == .keeper else { throw WireError.notKeeper }
         let env = try object.verified(RecordEnvelope.self, signPub: signer.signPub)
         guard env.familyID == manifest.familyID else { throw WireError.wrongFamily }
+        guard manifest.isLive(env.scope), let current = manifest.epoch(env.scope), env.epoch >= 1, env.epoch <= current
+        else { throw WireError.malformed }
         guard let key = keys(env.scope, env.epoch) else { throw WireError.notForMe }
         let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: env.ct), using: key,
                                      authenticating: aad(familyID: env.familyID, scope: env.scope, epoch: env.epoch,
                                                          recordID: env.recordID, rev: env.rev))
         let payload = try WireJSON.decode(RecordPayload.self, plain)
         guard payload.recordID == env.recordID else { throw WireError.malformed }
+        // A line record names only the line it is sealed in (protocol 1.2, item 4).
+        if case .line(let d) = payload, Scope(side: d.id) != env.scope { throw WireError.malformed }
         return (env, payload)
     }
 }
@@ -240,6 +325,8 @@ struct ScopeHead: Codable, Equatable {
         guard let signer = manifest.member(object.by), signer.role == .keeper else { throw WireError.notKeeper }
         let head = try object.verified(ScopeHead.self, signPub: signer.signPub)
         guard head.familyID == manifest.familyID else { throw WireError.wrongFamily }
+        // A head's epoch must equal the manifest's epoch for that scope (protocol 1.2, item 2).
+        guard manifest.isLive(head.scope), head.epoch == manifest.epoch(head.scope) else { throw WireError.malformed }
         guard let k = key(head.scope, head.epoch) else { throw WireError.notForMe }
         let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: head.ct), using: k,
                                      authenticating: aad(familyID: head.familyID, scope: head.scope, seq: head.seq, epoch: head.epoch))

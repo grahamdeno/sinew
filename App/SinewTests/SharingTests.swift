@@ -16,10 +16,10 @@ struct TestFamily {
         ManifestMember(memberID: d.memberID, signPub: d.signPub, agreePub: d.agreePub, role: role, scopes: scopes)
     }
 
-    func manifest(version: Int, prev: SignedObject?, members: [ManifestMember], signer: P256.Signing.PrivateKey? = nil) throws -> SignedObject {
+    func manifest(version: Int, prev: SignedObject?, members: [ManifestMember], signer: P256.Signing.PrivateKey? = nil,
+                  epochs: [String: Int] = ["core": 1, "sideA": 1, "sideB": 1, "private": 1], retired: [String] = []) throws -> SignedObject {
         let m = Manifest(familyID: familyID, version: version, prevHash: prev?.body.sha256.hex ?? "", members: members,
-                         epochs: ["core": 1, "sideA": 1, "sideB": 1, "private": 1],
-                         recoveryPub: recovery.publicKey.x963Representation)
+                         epochs: epochs, recoveryPub: recovery.publicKey.x963Representation, retired: retired)
         return try SignedObject.make(m, signer: signer ?? keeper.signing)
     }
 
@@ -61,10 +61,70 @@ final class SharingTests: XCTestCase {
         let f = TestFamily()
         let chain = try f.twoVersionChain()
         let newKeeper = DeviceIdentity.generate()
-        let v3 = try f.manifest(version: 3, prev: chain[1], members: [f.member(newKeeper, .keeper, Scope.initial)],
-                                signer: f.recovery)
+        let others = [f.member(f.relative, .contributor, [.core, .sideA])]
+        let raised = ["core": 2, "sideA": 2, "sideB": 2, "private": 2]
+        // The recovery key must move every key on, and may change only the keeper (CR-31).
+        let same = try f.manifest(version: 3, prev: chain[1], members: [f.member(newKeeper, .keeper, Scope.initial)] + others,
+                                  signer: f.recovery)
+        XCTAssertThrowsError(try ManifestChain.verify(chain + [same], familyID: f.familyID, pin: f.pin))
+        let dropped = try f.manifest(version: 3, prev: chain[1], members: [f.member(newKeeper, .keeper, Scope.initial)],
+                                     signer: f.recovery, epochs: raised)
+        XCTAssertThrowsError(try ManifestChain.verify(chain + [dropped], familyID: f.familyID, pin: f.pin))
+        let v3 = try f.manifest(version: 3, prev: chain[1], members: [f.member(newKeeper, .keeper, Scope.initial)] + others,
+                                signer: f.recovery, epochs: raised)
         XCTAssertEqual(try ManifestChain.verify(chain + [v3], familyID: f.familyID, pin: f.pin).keepers.first?.memberID,
                        newKeeper.memberID)
+    }
+
+    // MARK: Protocol 1.2 rejection cases (item 7), the same ones the relay's tests check
+
+    func testLineRulesOnTheChain() throws {
+        let f = TestFamily()
+        let chain = try f.twoVersionChain()
+        let line = "ln-0123456789abcdef"
+        let base = ["core": 1, "sideA": 1, "sideB": 1, "private": 1]
+        let keeper = f.member(f.keeper, .keeper, Scope.initial)
+        let rel = f.member(f.relative, .contributor, [.core, .sideA])
+        func next(_ members: [ManifestMember], _ epochs: [String: Int], _ retired: [String] = []) throws -> [SignedObject] {
+            chain + [try f.manifest(version: 3, prev: chain[1], members: members, epochs: epochs, retired: retired)]
+        }
+        // A new line is fine; uppercase or unknown names aren't.
+        XCTAssertNoThrow(try ManifestChain.verify(try next([keeper, rel], base.merging([line: 1]) { a, _ in a }), familyID: f.familyID, pin: f.pin))
+        XCTAssertThrowsError(try ManifestChain.verify(try next([keeper, rel], base.merging(["ln-0123456789ABCDEF": 1]) { a, _ in a }),
+                                                      familyID: f.familyID, pin: f.pin))
+        // A 13th line.
+        var many = base
+        for i in 0..<11 { many[String(format: "ln-%016x", i + 1)] = 1 }
+        XCTAssertThrowsError(try ManifestChain.verify(try next([keeper, rel], many), familyID: f.familyID, pin: f.pin))
+        // A line taken from a member without a new key.
+        let narrowed = f.member(f.relative, .contributor, [.core])
+        XCTAssertThrowsError(try ManifestChain.verify(try next([keeper, narrowed], base), familyID: f.familyID, pin: f.pin))
+        XCTAssertNoThrow(try ManifestChain.verify(try next([keeper, narrowed], base.merging(["sideA": 2]) { _, b in b }),
+                                                  familyID: f.familyID, pin: f.pin))
+        // A member holding a retired line.
+        XCTAssertThrowsError(try ManifestChain.verify(try next([keeper, rel], base, ["sideA"]), familyID: f.familyID, pin: f.pin))
+        // Retiring a line removes it from every member in the same manifest.
+        XCTAssertNoThrow(try ManifestChain.verify(try next([f.member(f.keeper, .keeper, [.core, .sideB, .private]), narrowed], base, ["sideA"]),
+                                                  familyID: f.familyID, pin: f.pin))
+        // No manifest without `retired`.
+        XCTAssertThrowsError(try WireJSON.decode(Manifest.self, Data(#"{"familyID":"x","version":1,"prevHash":"","members":[],"epochs":{},"recoveryPub":""}"#.utf8)))
+    }
+
+    func testHeadAtWrongEpochAndRecordInUnknownLineAreRefused() throws {
+        let f = TestFamily()
+        let manifest = try ManifestChain.verify(try f.twoVersionChain(), familyID: f.familyID, pin: f.pin)
+        let head = try ScopeHead.make(revs: [:], familyID: f.familyID, scope: .sideA, seq: 1, epoch: 2, key: f.keys[.sideA]!,
+                                      keeper: f.keeper.signing)
+        XCTAssertThrowsError(try ScopeHead.open(head, manifest: manifest) { s, _ in f.keys[s] })
+        let line = Scope(side: Side(rawValue: "ln-0123456789abcdef")!)
+        let key = SymmetricKey(size: .bits256)
+        let rec = try RecordEnvelope.seal(.person(PersonData(givenName: "X")), familyID: f.familyID, scope: line, epoch: 1, rev: 1,
+                                          key: key, keeper: f.keeper.signing)
+        XCTAssertThrowsError(try RecordEnvelope.open(rec, manifest: manifest) { _, _ in key })
+        // A line record names only its own line.
+        let other = try RecordEnvelope.seal(.line(LineData(id: .sideB, name: "B")), familyID: f.familyID, scope: .sideA, epoch: 1,
+                                            rev: 1, key: f.keys[.sideA]!, keeper: f.keeper.signing)
+        XCTAssertThrowsError(try RecordEnvelope.open(other, manifest: manifest) { s, _ in f.keys[s] })
     }
 
     func testScopeGrantOpensOnlyForItsMember() throws {

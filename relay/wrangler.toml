@@ -16,7 +16,9 @@ tag = "v1"
 new_sqlite_classes = ["FamilyObject"]
 
 [vars]
-# Family creation is limited during TestFlight (protocol 1.1, item 11).
-MAX_FAMILIES = "25"
+# Family creation is limited during TestFlight (protocol 1.1, item 11; CR-24).
+MAX_FAMILIES = "10"
+# Optional: comma-separated SHA-256 hex of keeper signing keys allowed to create a family. Empty allows any, up to MAX_FAMILIES.
+ALLOWED_KEEPERS = ""
 # Per-family storage quota in bytes (2 GB).
 QUOTA_BYTES = "2147483648"

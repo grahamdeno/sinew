@@ -29,10 +29,17 @@ struct ScopePolicy {
         return Scope(side: person.side)
     }
 
+    /// A living person with no birth year, or born fewer than 19 years ago, counts as a minor, so nobody is treated
+    /// as an adult early (CR-07). Turning adult never widens anything by itself: a move to a wider audience waits for
+    /// the keeper (protocol 1.2, item 3).
     func isMinor(_ person: PersonData) -> Bool {
-        guard person.isLiving, let year = person.birthYear else { return false }
-        return currentYear - year < 18
+        guard person.isLiving else { return false }
+        guard let year = person.birthYear else { return true }
+        return currentYear - year < 19
     }
+
+    /// Untagged items stay with the keeper until someone is tagged (CR-06).
+    static func combineTagged(_ scopes: [Scope]) -> Scope { scopes.isEmpty ? .private : combine(scopes) }
 
     func scope(for payload: RecordPayload) -> Scope {
         switch payload {
@@ -51,14 +58,14 @@ struct ScopePolicy {
             }
         case .story(let d):
             if d.isPrivate { return .private }
-            return Self.combine(d.personIDs.map(scope(ofPerson:)))
+            return Self.combineTagged(d.personIDs.map(scope(ofPerson:)))
         case .photo(let d):
             if d.isPrivate { return .private }
-            return Self.combine(d.personIDs.map(scope(ofPerson:)))
+            return Self.combineTagged(d.personIDs.map(scope(ofPerson:)))
         case .document(let d):
             // Medical documents stay with the keeper unless marked otherwise in a later build.
             if d.isPrivate || d.category == .medical { return .private }
-            return Self.combine(d.personIDs.map(scope(ofPerson:)))
+            return Self.combineTagged(d.personIDs.map(scope(ofPerson:)))
         case .member, .settings:
             return .core
         case .line(let d):

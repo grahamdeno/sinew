@@ -11,6 +11,10 @@ final class VectorTests: XCTestCase {
         var keeperMemberID: String
         var manifest: SignedObject
         var record: SignedObject
+        /// Protocol 1.2, item 7: an envelope and a grant in a line scope.
+        var lineScope: String
+        var lineRecord: SignedObject
+        var lineGrant: SignedObject
         var request: Request
         struct Request: Codable {
             var method: String; var pathAndQuery: String; var time: String; var nonce: String; var body: Data; var sig: Data
@@ -23,12 +27,19 @@ final class VectorTests: XCTestCase {
             let chain = try f.twoVersionChain()
             let record = try RecordEnvelope.seal(.person(PersonData(givenName: "Carol")), familyID: f.familyID, scope: .core,
                                                  epoch: 1, rev: 1, key: f.keys[.core]!, keeper: f.keeper.signing)
+            let line = Scope(side: Side(rawValue: "ln-0123456789abcdef")!)
+            let lineKey = SymmetricKey(size: .bits256)
+            let lineRecord = try RecordEnvelope.seal(.line(LineData(id: line.line!, name: "Line")), familyID: f.familyID, scope: line,
+                                                     epoch: 1, rev: 1, key: lineKey, keeper: f.keeper.signing)
+            let lineGrant = try ScopeGrant.make(key: lineKey, familyID: f.familyID, scope: line, epoch: 1,
+                                                to: f.member(f.relative, .contributor, [.core, line]), keeper: f.keeper.signing)
             let body = Data("{}".utf8)
             let path = "/v1/families/\(f.familyID)/records/core?x=1"
             let sig = try f.keeper.signing.signature(for: RequestSigning.string(method: "GET", pathAndQuery: path, time: "1700000000",
                                                                                 nonce: String(repeating: "a", count: 32), body: body)).rawRepresentation
             let v = Vectors(familyID: f.familyID, keeperSignPub: f.keeper.signPub, keeperMemberID: f.keeper.memberID,
-                            manifest: chain[0], record: record,
+                            manifest: chain[0], record: record, lineScope: line.rawValue,
+                            lineRecord: lineRecord, lineGrant: lineGrant,
                             request: .init(method: "GET", pathAndQuery: path, time: "1700000000",
                                            nonce: String(repeating: "a", count: 32), body: body, sig: sig))
             let e = JSONEncoder()
@@ -44,6 +55,8 @@ final class VectorTests: XCTestCase {
         XCTAssertEqual(MemberID.of(signPub: v.keeperSignPub), v.keeperMemberID)
         let m = try ManifestChain.verify([v.manifest], familyID: v.familyID, pin: v.keeperSignPub.sha256.hex)
         XCTAssertEqual(m.version, 1)
+        XCTAssertNotNil(Scope(rawValue: v.lineScope))
+        XCTAssertEqual(try WireJSON.decode(RecordEnvelope.self, v.lineRecord.body).scope.rawValue, v.lineScope)
         XCTAssertTrue(Signatures.verify(v.request.sig, over: RequestSigning.string(method: v.request.method, pathAndQuery: v.request.pathAndQuery,
                                                                                    time: v.request.time, nonce: v.request.nonce, body: v.request.body),
                                         signPub: v.keeperSignPub))

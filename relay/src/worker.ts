@@ -1,4 +1,4 @@
-// Cloudflare entry point: one Durable Object per family serialises every write (protocol 1.1, item 8);
+// Cloudflare entry point: one Durable Object per family serialises every write (protocol 1.2; CR-23);
 // R2 holds the sealed objects. The rules live in room.ts.
 import { FamilyRoom, type Blobs, type Meta } from "./room.ts";
 
@@ -6,6 +6,8 @@ interface Env {
   BLOBS: any; // R2Bucket
   FAMILY: any; // DurableObjectNamespace
   MAX_FAMILIES: string;
+  /** Comma-separated SHA-256 hex of keeper signing keys allowed to create a family (CR-24). Empty: any. */
+  ALLOWED_KEEPERS?: string;
   QUOTA_BYTES: string;
 }
 
@@ -54,13 +56,16 @@ export class FamilyObject {
       get: (k) => this.state.storage.get(k),
       put: (k, v) => this.state.storage.put(k, v),
       delete: async (k) => { await this.state.storage.delete(k); },
+      list: async (p) => [...(await this.state.storage.list({ prefix: p })).keys()].sort(),
     };
     const env = this.env;
     const room = new FamilyRoom(familyID, r2Blobs(env.BLOBS), meta, {
       quotaBytes: Number(env.QUOTA_BYTES),
       maxFamilies: Number(env.MAX_FAMILIES),
+      allowedKeepers: (env.ALLOWED_KEEPERS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => /^[0-9a-f]{64}$/.test(s)),
       countFamilies: async () => (await env.BLOBS.list({ prefix: "registry/", limit: 1000 })).objects.length,
       registerFamily: async (id) => { await env.BLOBS.put(`registry/${id}`, ""); },
+      unregisterFamily: async (id) => { await env.BLOBS.delete(`registry/${id}`); },
     });
     const body = new Uint8Array(await request.arrayBuffer());
     const res = await room.handle({

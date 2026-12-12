@@ -7,9 +7,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${1:-/tmp/sinew-linux-check}"
 mkdir -p "$WORK/Sources/Sinew" "$WORK/Tests/SinewTests"
 FILES="Crypto/Bytes.swift Crypto/DeviceIdentity.swift Crypto/RecoveryCode.swift Crypto/Vault.swift
-Sharing/Wire.swift Sharing/Payloads.swift Model/Enums.swift Logic/ScopePolicy.swift Logic/FamilyGraph.swift Logic/FamilyBuilder.swift"
+Sharing/Wire.swift Sharing/Payloads.swift Sharing/SyncCore.swift Model/Enums.swift Logic/ScopePolicy.swift Logic/FamilyGraph.swift Logic/FamilyBuilder.swift"
 for f in $FILES; do sed 's/^import CryptoKit$/import Crypto/' "$ROOT/App/Sinew/$f" > "$WORK/Sources/Sinew/$(basename "$f")"; done
-for f in "$ROOT"/App/SinewTests/{CryptoTests,SharingTests,LogicTests,VectorTests,FamilyBuilderTests}.swift; do
+for f in "$ROOT"/App/SinewTests/{CryptoTests,SharingTests,LogicTests,VectorTests,FamilyBuilderTests,MemoryRelay,SyncCoreTests}.swift; do
   sed 's/^import CryptoKit$/import Crypto/' "$f" > "$WORK/Tests/SinewTests/$(basename "$f")"
 done
 cat > "$WORK/Sources/Sinew/LinuxShim.swift" <<'SWIFT'

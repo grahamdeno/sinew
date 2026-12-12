@@ -3,23 +3,12 @@ import Foundation
 
 /// The only file in the app allowed to use the network (enforced by scripts/privacy_guard.py). It talks to the
 /// Sinew relay, which stores sealed objects and can't read them. Every request is signed by this device.
-struct RelayClient {
+struct RelayClient: RelayAPI {
     let baseURL: URL
     let familyID: String
     let identity: DeviceIdentity
     /// Sign as the recovery key instead of this device (used only when restoring a keeper).
     var signer: P256.Signing.PrivateKey?
-
-    enum RelayError: LocalizedError {
-        case notConfigured, http(Int, String), offline
-        var errorDescription: String? {
-            switch self {
-            case .notConfigured: return "Family sharing isn't switched on in this test build yet."
-            case .http(let code, let message): return message.isEmpty ? "The family server said no (\(code))." : message
-            case .offline: return "Couldn't reach the family server. Check your connection and try again."
-            }
-        }
-    }
 
     /// Set in Info.plist as SinewRelayURL. Empty means sharing is not available in this build.
     static var configuredURL: URL? {
@@ -74,20 +63,23 @@ struct RelayClient {
         try WireJSON.decode(type, try await send(method, path, body: body))
     }
 
-    // MARK: Endpoints
+    // MARK: Endpoints (protocol 1.2; relay/src/room.ts)
 
     func chain() async throws -> [SignedObject] { try await json([SignedObject].self, "GET", "/manifest") }
-    func putManifest(_ o: SignedObject, version: Int) async throws {
-        _ = try await send("PUT", "/manifest/\(version)", body: try WireJSON.encode(o))
+    func putManifest(_ o: SignedObject, version: Int, requestSigner: P256.Signing.PrivateKey?) async throws {
+        var c = self
+        c.signer = requestSigner
+        _ = try await c.send("PUT", "/manifest/\(version)", body: try WireJSON.encode(o))
     }
     func putGrant(_ o: SignedObject, scope: Scope, epoch: Int, memberID: String) async throws {
         _ = try await send("PUT", "/grants/\(scope.rawValue)/\(epoch)/\(memberID)", body: try WireJSON.encode(o))
     }
     func myGrants() async throws -> [SignedObject] { try await json([SignedObject].self, "GET", "/grants") }
-    func putRecord(_ o: SignedObject, scope: Scope, recordID: String, rev: Int) async throws {
-        _ = try await send("PUT", "/records/\(scope.rawValue)/\(recordID)?rev=\(rev)", body: try WireJSON.encode(o))
-    }
     func records(_ scope: Scope) async throws -> [SignedObject] { try await json([SignedObject].self, "GET", "/records/\(scope.rawValue)") }
+    func revs(_ scope: Scope) async throws -> [String: Int] { try await json([String: Int].self, "GET", "/records/\(scope.rawValue)/revs") }
+    func putRecords(_ items: [RecordBatchItem], scope: Scope) async throws {
+        _ = try await send("POST", "/records/\(scope.rawValue)/batch", body: try WireJSON.encode(items))
+    }
     func putHead(_ o: SignedObject, scope: Scope, seq: Int) async throws {
         _ = try await send("PUT", "/heads/\(scope.rawValue)?seq=\(seq)", body: try WireJSON.encode(o))
     }
@@ -98,7 +90,6 @@ struct RelayClient {
     func putBlob(_ sealed: Data, id: String) async throws { _ = try await send("PUT", "/blobs/\(id)", body: sealed) }
     func blob(_ id: String) async throws -> Data { try await send("GET", "/blobs/\(id)") }
 
-    struct InboxItem: Codable { var id: String; var sealed: HPKESeal.Sealed }
     func postSuggestion(_ sealed: HPKESeal.Sealed, id: String) async throws {
         _ = try await send("PUT", "/inbox/\(id)", body: try WireJSON.encode(sealed))
     }
@@ -110,4 +101,5 @@ struct RelayClient {
     }
     func joins(_ inviteID: String) async throws -> [JoinRequest] { try await json([JoinRequest].self, "GET", "/joins/\(inviteID)") }
     func closeInvite(_ inviteID: String) async throws { _ = try await send("DELETE", "/joins/\(inviteID)") }
+    func deleteFamily() async throws { _ = try await send("DELETE", "/family") }
 }
