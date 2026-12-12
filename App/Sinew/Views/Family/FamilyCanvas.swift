@@ -116,7 +116,7 @@ struct FamilyCanvas: View {
             .overlay(alignment: .topTrailing) { zoomControls }
             .onChange(of: focusID) { pendingCentre = true }
             // Centre once the new layout has placed the person (rects come from the current layout).
-            .onChange(of: rects["centre:\(focus?.id ?? rootID)"]) { if pendingCentre { centre(animated: true) } }
+            .onChange(of: rects["centre:\(focus.id)"]) { if pendingCentre { centre(animated: true) } }
             .onChange(of: viewport) { if pendingCentre { centre(animated: false) } }
         }
     }
