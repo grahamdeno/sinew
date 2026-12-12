@@ -16,8 +16,8 @@ tag = "v1"
 new_sqlite_classes = ["FamilyObject"]
 
 [vars]
-# Family creation is limited during TestFlight (protocol 1.1, item 11; CR-24).
-MAX_FAMILIES = "2"
+# Family creation is limited during TestFlight (protocol 1.1, item 11; CR-24). One family until the allow list is set (decided 12 Dec 2026).
+MAX_FAMILIES = "1"
 # Comma-separated SHA-256 hex of keeper signing keys allowed to create a family (the "sharing ID" on the app's
 # Family sharing screen). Set before deploying (SR-08). Empty allows anyone, up to MAX_FAMILIES.
 ALLOWED_KEEPERS = ""
