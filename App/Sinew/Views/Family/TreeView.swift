@@ -1,0 +1,220 @@
+import SwiftData
+import SwiftUI
+
+/// Screen 2: the family tree, drawn full screen and centred on the keeper. The whole family is also in a
+/// searchable list ("Everyone"), filterable by family line.
+struct TreeView: View {
+    @EnvironmentObject private var app: AppState
+    @Query private var people: [Person]
+    @Query private var relationships: [Relationship]
+    @Query(sort: \PhotoItem.createdAt) private var photos: [PhotoItem]
+    @State private var adding = false
+    @State private var quickAdd: QuickAddTarget?
+    @State private var focusID: UUID?
+    @State private var openID: UUID?
+    @State private var showEveryone = false
+    @State private var naming: PersonData?
+    @State private var inviting = false
+
+    struct QuickAddTarget: Identifiable {
+        let id = UUID(); let anchor: PersonData; let relation: AddRelation; var options: AddOptions? = nil
+    }
+
+    private var graph: FamilyGraph { FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data)) }
+
+    private var rootID: UUID? { app.keeperPersonID ?? people.first(where: { $0.side == .core })?.id ?? people.first?.id }
+
+    /// Each person's first photo, as their portrait.
+    private var portraits: [UUID: UUID] {
+        var out: [UUID: UUID] = [:]
+        for ph in photos { for id in ph.personIDs where out[id] == nil { out[id] = ph.attachmentID } }
+        return out
+    }
+
+    var body: some View {
+        Group {
+            if let rootID {
+                FamilyCanvas(people: people.map(\.data), graph: graph, rootID: rootID, portraits: portraits,
+                             focusID: Binding(get: { focusID ?? rootID }, set: { focusID = $0 }),
+                             onAdd: { slot in quickAdd = QuickAddTarget(anchor: slot.anchor, relation: slot.relation, options: slot.options) },
+                             onOpen: { openID = $0 },
+                             onName: { naming = $0 })
+            } else {
+                ScrollView {
+                    EmptyStateView(symbol: "tree", title: "Your tree starts here", message: "Add yourself, then parents and grandparents.")
+                        .padding(20)
+                }
+            }
+        }
+        .screenBackground()
+        .navigationTitle(app.settingsData.familyName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { showEveryone = true } label: { Label("Everyone", systemImage: "list.bullet") }
+                if app.canEdit {
+                    Menu {
+                        if app.isKeeper {
+                            Button("Answer a few questions", systemImage: "questionmark.bubble") { app.showInterview = true }
+                        }
+                        Button("Someone not connected yet", systemImage: "person.badge.plus") { adding = true }
+                    } label: { Label("Add", systemImage: "plus") }
+                }
+                if app.isKeeper {
+                    Button { inviting = true } label: { Text("Invite").fontWeight(.semibold) }
+                        .accessibilityLabel("Invite family")
+                }
+            }
+        }
+        .navigationDestination(for: UUID.self) { PersonView(personID: $0) }
+        .navigationDestination(item: $openID) { PersonView(personID: $0) }
+        .sheet(isPresented: $inviting) {
+            NavigationStack {
+                MembersView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inviting = false } } }
+            }
+        }
+        .sheet(isPresented: $showEveryone) {
+            NavigationStack {
+                EveryoneList(rootID: rootID) { id in
+                    showEveryone = false
+                    focusID = id
+                } onOpen: { id in
+                    showEveryone = false
+                    openID = id
+                }
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showEveryone = false } } }
+            }
+        }
+        .sheet(item: Binding(get: { naming.map(NamingBox.init) }, set: { if $0 == nil { naming = nil } })) { box in
+            NavigationStack { PersonEditor(original: box.person) }
+        }
+        .sheet(isPresented: $adding) { NavigationStack { PersonEditor(original: nil) } }
+        .sheet(item: $quickAdd) { t in
+            NavigationStack { QuickAddSheet(anchor: t.anchor, relation: t.relation, preset: t.options) }
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $app.showInterview, onDismiss: {
+            // After the first relatives are in, ask for the recovery code once.
+            if app.isKeeper && !app.recoveryCodeSaved { app.showRecoveryCode = true }
+        }) { NavigationStack { FamilyInterviewView() } }
+    }
+}
+
+/// Everyone in the tree, one row per generation, searchable and filterable by family line.
+struct EveryoneList: View {
+    @EnvironmentObject private var app: AppState
+    @Query private var people: [Person]
+    @Query private var relationships: [Relationship]
+    @Query private var stories: [Story]
+    @Query private var photos: [PhotoItem]
+    let rootID: UUID?
+    let onShow: (UUID) -> Void
+    let onOpen: (UUID) -> Void
+    @State private var search = ""
+    @State private var line: Side?
+
+    private var graph: FamilyGraph { FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data)) }
+
+    private var visible: [Person] {
+        people.filter { p in
+            let lineOK = line.map { p.side == .core || p.side == $0 } ?? true
+            return lineOK && (search.isEmpty || p.fullName.localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    struct Row: Identifiable { let id: Int; let members: [Person] }
+
+    private var rows: [Row] {
+        guard let rootID else { return [Row(id: 0, members: visible)] }
+        let gens = graph.generations(from: rootID)
+        let grouped = Dictionary(grouping: visible) { gens[$0.id] ?? 99 }
+        return grouped.keys.sorted().map { g in
+            Row(id: g, members: grouped[g]!.sorted { ($0.side.rawValue, $0.birthYear ?? 9999, $0.givenName) < ($1.side.rawValue, $1.birthYear ?? 9999, $1.givenName) })
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Text("\(people.count) people · \(stories.count) stories · \(photos.count) photos")
+                        .font(.subheadline).foregroundStyle(Palette.muted)
+                    Spacer()
+                    Tag(text: "Encrypted", kind: .plum)
+                }
+                Picker("Family line", selection: $line) {
+                    Text("Everyone").tag(Side?.none)
+                    ForEach(app.lines) { Text($0.name).tag(Side?.some($0.id)) }
+                }
+                .pickerStyle(.menu)
+                .tint(Palette.mulberry)
+                ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionLabel(text: label(row.id))
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(row.members) { p in
+                                    Button { onOpen(p.id) } label: { PersonCard(person: p, isRoot: p.id == rootID) }
+                                        .buttonStyle(.plain)
+                                        .accessibilityAction(named: "Show in the tree") { onShow(p.id) }
+                                        .contextMenu { Button("Show in the tree", systemImage: "tree") { onShow(p.id) } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .screenBackground()
+        .searchable(text: $search, prompt: "Search the family")
+        .navigationTitle("Everyone")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func label(_ gen: Int) -> String {
+        switch gen {
+        case ...(-4): return "Earlier generations"
+        case -3: return "Great-grandparents"
+        case -2: return "Grandparents"
+        case -1: return "Parents, aunts and uncles"
+        case 0: return "Your generation"
+        case 1: return "Children"
+        case 2: return "Grandchildren"
+        case 99: return "Not connected yet"
+        default: return "Later generations"
+        }
+    }
+}
+
+struct PersonCard: View {
+    @EnvironmentObject private var app: AppState
+    let person: Person
+    var isRoot = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                InitialBadge(person: person.data, size: 36)
+                Spacer()
+                SideTag(side: person.side)
+            }
+            Text(person.givenName + (isRoot ? " (you)" : "")).font(Typeface.serif(17, relativeTo: .headline))
+                .foregroundStyle(Palette.ink).lineLimit(2)
+            if !person.familyName.isEmpty { Text(person.familyName).font(.caption).foregroundStyle(Palette.muted).lineLimit(1) }
+            Text(person.lifespan.isEmpty ? " " : person.lifespan).font(.caption).foregroundStyle(Palette.muted)
+        }
+        .frame(width: 132, alignment: .leading)
+        .padding(12)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(isRoot ? Palette.antiqueGold : .clear, lineWidth: 2))
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens profile")
+    }
+}
+
+private struct NamingBox: Identifiable {
+    let person: PersonData
+    var id: UUID { person.id }
+}

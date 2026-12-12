@@ -1,0 +1,25 @@
+# Sinew relay. Deploying is a live change and needs Graham's go (see CLAUDE.md).
+name = "sinew-relay"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "sinew-relay"
+
+[[durable_objects.bindings]]
+name = "FAMILY"
+class_name = "FamilyObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FamilyObject"]
+
+[vars]
+# Family creation is limited during TestFlight (protocol 1.1, item 11; CR-24).
+MAX_FAMILIES = "2"
+# Comma-separated SHA-256 hex of keeper signing keys allowed to create a family (the "sharing ID" on the app's
+# Family sharing screen). Set before deploying (SR-08). Empty allows anyone, up to MAX_FAMILIES.
+ALLOWED_KEEPERS = ""
+# Per-family storage quota in bytes (2 GB).
+QUOTA_BYTES = "2147483648"

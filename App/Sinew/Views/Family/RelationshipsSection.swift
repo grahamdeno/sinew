@@ -1,0 +1,216 @@
+import SwiftData
+import SwiftUI
+
+/// Every link a person has, in words ("Step-parent", "Former partner"), each with a visible
+/// Change button: change the kind, mark a partnership as former, or remove the link. Also links this person to
+/// someone already in the tree, so a wrong or missing link never means removing and re-entering people.
+struct RelationshipsSection: View {
+    @EnvironmentObject private var app: AppState
+    let person: PersonData
+    @Query private var people: [Person]
+    @Query private var relationships: [Relationship]
+    @State private var linking = false
+    @State private var removing: RelationshipData?
+
+    private var links: [RelationshipData] {
+        relationships.map(\.data).filter { $0.fromID == person.id || $0.toID == person.id }
+            .sorted { order($0) < order($1) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(text: "Family links")
+            if links.isEmpty {
+                Text("Not linked to anyone yet.").font(.subheadline).foregroundStyle(Palette.muted)
+            }
+            ForEach(links, id: \.id) { r in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(role(of: r)).font(.caption.weight(.semibold)).foregroundStyle(Palette.muted)
+                        Text(otherName(r)).font(.body).foregroundStyle(Palette.ink)
+                    }
+                    Spacer()
+                    if app.canEdit {
+                        Menu {
+                            changeOptions(r)
+                            Divider()
+                            Button("Remove this link", systemImage: "link.badge.minus", role: .destructive) { removing = r }
+                        } label: {
+                            Text("Change").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                                .frame(minWidth: 64, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Change link with \(otherName(r))")
+                    }
+                }
+                .padding(.vertical, 2)
+                .accessibilityElement(children: .contain)
+            }
+            if app.canEdit {
+                Button { linking = true } label: {
+                    Label("Link to someone already in the tree", systemImage: "link.badge.plus")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .cardStyle()
+        .sheet(isPresented: $linking) {
+            NavigationStack { LinkExistingSheet(person: person) }.presentationDetents([.medium, .large])
+        }
+        .confirmationDialog("Remove this link?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible) {
+            Button("Remove link", role: .destructive) {
+                if let r = removing { Task { _ = await app.commit(.deletion(type: .relationship, recordID: r.id.uuidString)) } }
+                removing = nil
+            }
+        } message: {
+            Text("Both people stay in the tree. Only the link between them is removed.")
+        }
+    }
+
+    // MARK: Wording
+
+    private func order(_ r: RelationshipData) -> Int {
+        if r.kind == .parent && r.toID == person.id { return 0 }
+        if r.kind == .spouse { return 1 }
+        return 2
+    }
+
+    private func role(of r: RelationshipData) -> String {
+        switch r.kind {
+        case .spouse: return r.ended ? "Former partner" : "Partner"
+        case .parent:
+            let isParentOfPerson = r.toID == person.id
+            switch r.qualifier {
+            case .biological: return isParentOfPerson ? "Parent" : "Child"
+            case .adoptive: return isParentOfPerson ? "Adoptive parent" : "Adopted child"
+            case .step: return isParentOfPerson ? "Step-parent" : "Stepchild"
+            case .foster: return isParentOfPerson ? "Foster parent" : "Foster child"
+            }
+        }
+    }
+
+    private func otherName(_ r: RelationshipData) -> String {
+        let other = r.fromID == person.id ? r.toID : r.fromID
+        return people.first { $0.id == other }?.fullName ?? "Someone removed"
+    }
+
+    @ViewBuilder private func changeOptions(_ r: RelationshipData) -> some View {
+        switch r.kind {
+        case .spouse:
+            Button(r.ended ? "Mark as current partner" : "Mark as former or late partner") {
+                var u = r; u.ended.toggle(); save(u)
+            }
+        case .parent:
+            ForEach(RelationshipQualifier.allCases) { q in
+                if q != r.qualifier {
+                    Button(r.toID == person.id ? "Make it \(parentWord(q))" : "Make it \(childWord(q))") {
+                        var u = r; u.qualifier = q; save(u)
+                    }
+                }
+            }
+            Button("Swap: \(otherName(r)) is the \(r.toID == person.id ? "child" : "parent")") {
+                var u = r; let from = u.fromID; u.fromID = u.toID; u.toID = from; save(u)
+            }
+        }
+    }
+
+    private func parentWord(_ q: RelationshipQualifier) -> String {
+        switch q { case .biological: return "a parent"; case .adoptive: return "an adoptive parent"
+        case .step: return "a step-parent"; case .foster: return "a foster parent" }
+    }
+    private func childWord(_ q: RelationshipQualifier) -> String {
+        switch q { case .biological: return "a child"; case .adoptive: return "an adopted child"
+        case .step: return "a stepchild"; case .foster: return "a foster child" }
+    }
+
+    private func save(_ r: RelationshipData) { Task { _ = await app.commit(.relationship(r)) } }
+}
+
+/// Links a person to someone already in the tree.
+struct LinkExistingSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    let person: PersonData
+    @Query(sort: \Person.givenName) private var people: [Person]
+    @Query private var relationships: [Relationship]
+    @State private var relation: AddRelation = .parent
+    @State private var otherID: UUID?
+    @State private var qualifier: RelationshipQualifier = .biological
+    @State private var ended = false
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("\(person.givenName)'s", selection: $relation) {
+                    ForEach(AddRelation.allCases) { Text($0.label.lowercased()).tag($0) }
+                }
+                Picker("is", selection: $otherID) {
+                    Text("Choose someone").tag(UUID?.none)
+                    ForEach(people.filter { $0.id != person.id }) { Text($0.fullName).tag(UUID?.some($0.id)) }
+                }
+            } header: { Text("Link \(person.givenName) to someone already in the tree") }
+            Section {
+                if relation == .partner {
+                    Toggle("Former or late partner", isOn: $ended).tint(Palette.mulberry)
+                } else if relation != .sibling {
+                    Picker("Kind", selection: $qualifier) { ForEach(RelationshipQualifier.allCases) { Text($0.label).tag($0) } }
+                } else {
+                    Text("Brothers and sisters are linked through their parents, so \(person.givenName) gets the same parents.")
+                        .font(.footnote).foregroundStyle(Palette.muted)
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .screenBackground()
+        .navigationTitle("Link")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Link") { Task { await link() } }.disabled(otherID == nil)
+            }
+        }
+    }
+
+    private func link() async {
+        guard let other = otherID else { return }
+        let graph = FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data))
+        var payloads: [RecordPayload] = []
+        switch relation {
+        case .parent: payloads = [.relationship(RelationshipData(fromID: other, toID: person.id, kind: .parent, qualifier: qualifier))]
+        case .child: payloads = [.relationship(RelationshipData(fromID: person.id, toID: other, kind: .parent, qualifier: qualifier))]
+        case .partner: payloads = [.relationship(RelationshipData(fromID: person.id, toID: other, kind: .spouse, ended: ended))]
+        case .sibling:
+            // Brothers and sisters share parents. Copy them only to whichever of the two has none recorded, so
+            // nobody ends up with more than two parents.
+            let theirs = graph.familyParents(of: other), mine = graph.familyParents(of: person.id)
+            if theirs.isEmpty && mine.isEmpty {
+                app.banner = "Add a parent to either of them first, then link them as brother or sister."
+                return
+            } else if mine.isEmpty {
+                for p in theirs { payloads.append(.relationship(RelationshipData(fromID: p, toID: person.id, kind: .parent))) }
+            } else if theirs.isEmpty {
+                for p in mine { payloads.append(.relationship(RelationshipData(fromID: p, toID: other, kind: .parent))) }
+            } else if Set(theirs).isDisjoint(with: mine) {
+                app.banner = "They already have different parents recorded. To make them half-siblings, add the shared parent to each of them from their profiles."
+                return
+            } else {
+                app.banner = "Nothing to change: they already share a parent, so they show as brother or sister."
+                return
+            }
+        }
+        // Skip a link that already exists.
+        let existing = relationships.map(\.data)
+        payloads = payloads.filter { p in
+            guard case .relationship(let r) = p else { return true }
+            return !existing.contains { $0.kind == r.kind && Set([$0.fromID, $0.toID]) == Set([r.fromID, r.toID]) }
+        }
+        if await app.commitAll(payloads) {
+            let name = people.first { $0.id == other }?.givenName ?? "them"
+            app.banner = "\(person.givenName) linked to \(name)."
+            dismiss()
+        }
+    }
+}

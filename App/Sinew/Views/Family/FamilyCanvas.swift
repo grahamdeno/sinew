@@ -1,0 +1,576 @@
+import SwiftUI
+
+/// A spot in the tree: either someone recorded, or an empty dashed box that adds a person there.
+struct TreeSlot: Identifiable {
+    let id = UUID()
+    let anchor: PersonData
+    let relation: AddRelation
+    let options: AddOptions
+    let title: String
+    let detail: String
+}
+
+/// One box in the drawn tree, keyed so connector lines can find it.
+struct TreeNode: Identifiable {
+    enum Kind {
+        case person(PersonData, note: String?)
+        /// A placeholder parent ("Unknown parent") whose real name can be filled in.
+        case unnamed(PersonData)
+        case slot(TreeSlot)
+    }
+    let key: String
+    let kind: Kind
+    var id: String { key }
+    var personID: UUID? {
+        switch kind { case .person(let p, _), .unnamed(let p): return p.id; case .slot: return nil }
+    }
+}
+
+/// A connector line between boxes: parents to a child (one bus from the couple), or between partners.
+struct TreeEdge {
+    enum Kind { case parentChild(parents: [String], child: String), couple(String, String) }
+    let kind: Kind
+    var dashed = false
+}
+
+private struct NodeRectsKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { a, _ in a }
+    }
+}
+
+private extension View {
+    func treeNode(_ key: String) -> some View {
+        background(GeometryReader { g in
+            Color.clear.preference(key: NodeRectsKey.self, value: [key: g.frame(in: .named("tree"))])
+        })
+    }
+}
+
+/// The family tree, drawn: portraits in boxes joined by lines, centred on one person. Grandparents and parents sit
+/// above, brothers and sisters to the left, partners to the right, children below grouped by their other parent.
+/// Every missing relative is an empty dashed box: tap it, type a name, and the person is added already linked.
+/// Tap anyone to centre the tree on them. Pinch or use the zoom buttons; drag to move around.
+struct FamilyCanvas: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let people: [PersonData]
+    let graph: FamilyGraph
+    let rootID: UUID
+    /// First photo of each person, used as their portrait.
+    var portraits: [UUID: UUID] = [:]
+    @Binding var focusID: UUID
+    let onAdd: (TreeSlot) -> Void
+    let onOpen: (UUID) -> Void
+    let onName: (PersonData) -> Void
+
+    @ScaledMetric(relativeTo: .body) private var scaledWide: CGFloat = 112
+    @ScaledMetric(relativeTo: .body) private var scaledNarrow: CGFloat = 96
+    private var wide: CGFloat { min(scaledWide, 170) }
+    private var narrow: CGFloat { min(scaledNarrow, 150) }
+
+    @State private var zoom: CGFloat = 1
+    @GestureState private var pinch: CGFloat = 1
+    @State private var natural: CGSize = .zero
+    @State private var viewport: CGSize = .zero
+    @State private var rects: [String: CGRect] = [:]
+    @State private var position = ScrollPosition()
+    /// Set when the person in the middle changes (or on first show); the next layout of their box centres once,
+    /// so adding someone or a layout shift never pulls the view away from where it was moved.
+    @State private var pendingCentre = true
+    private var scale: CGFloat { min(max(zoom * pinch, 0.6), 1.8) }
+
+    private var builder: FamilyBuilder { FamilyBuilder(graph: graph, rootID: app.isKeeper ? rootID : nil, lines: app.lines) }
+    private var focus: PersonData? { graph.people[focusID] ?? graph.people[rootID] }
+    private func person(_ id: UUID) -> PersonData? { graph.people[id] }
+    private var isRootFocus: Bool { (focus?.id ?? rootID) == rootID }
+    private var you: Bool { isRootFocus && app.isKeeper }
+
+    var body: some View {
+        if let focus {
+            let layout = makeLayout(focus)
+            ScrollView([.horizontal, .vertical]) {
+                tree(layout, focus: focus)
+                    .fixedSize()
+                    .padding(.horizontal, 40).padding(.top, 70).padding(.bottom, 110)
+                    .coordinateSpace(.named("tree"))
+                    .backgroundPreferenceValue(NodeRectsKey.self) { r in
+                        Canvas { ctx, _ in draw(layout.edges, rects: r, in: &ctx) }.accessibilityHidden(true)
+                    }
+                    .onPreferenceChange(NodeRectsKey.self) { rects = $0 }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
+                    .scaleEffect(scale, anchor: .topLeading)
+                    .frame(width: natural.width * scale, height: natural.height * scale, alignment: .topLeading)
+                    // A tree smaller than the screen sits in the middle.
+                    .frame(minWidth: viewport.width, minHeight: viewport.height, alignment: .top)
+            }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGSize.self) { $0.containerSize } action: { _, size in viewport = size }
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .updating($pinch) { v, state, _ in state = v.magnification }
+                    .onEnded { v in zoom = min(max(zoom * v.magnification, 0.6), 1.8) }
+            )
+            .overlay(alignment: .topLeading) { topBar }
+            .overlay(alignment: .topTrailing) { zoomControls }
+            .onChange(of: focusID) { pendingCentre = true }
+            // Centre once the new layout has placed the person (rects come from the current layout).
+            .onChange(of: rects["centre:\(focus.id)"]) { if pendingCentre { centre(animated: true) } }
+            .onChange(of: viewport) { if pendingCentre { centre(animated: false) } }
+        }
+    }
+
+    // MARK: Tree
+
+    @ViewBuilder private func tree(_ l: Layout, focus: PersonData) -> some View {
+        VStack(spacing: 48) {
+            if !l.grand.isEmpty {
+                HStack(alignment: .bottom, spacing: 36) {
+                    ForEach(l.grand, id: \.key) { g in
+                        VStack(spacing: 6) {
+                            Text(g.title).font(.caption).foregroundStyle(Palette.muted)
+                            HStack(alignment: .top, spacing: 14) { ForEach(g.nodes) { node($0, compact: true) } }
+                        }
+                    }
+                }
+            }
+            HStack(alignment: .top, spacing: 18) { ForEach(l.parents) { node($0, compact: false) } }
+            HStack(alignment: .top, spacing: 18) {
+                ForEach(l.siblings) { node($0, compact: true) }
+                VStack(spacing: 4) {
+                    PersonBox(person: focus, isFocus: true, label: you ? "You" : nil, width: wide,
+                              portrait: portraits[focus.id], action: nil)
+                        .treeNode("p:\(focus.id)")
+                        .treeNode("centre:\(focus.id)") // only the middle box, so centring waits for the new layout
+                    Button { onOpen(focus.id) } label: {
+                        Text("Open profile").font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                ForEach(l.partners) { node($0, compact: false) }
+            }
+            if !l.childGroups.isEmpty {
+                HStack(alignment: .top, spacing: 36) {
+                    ForEach(l.childGroups, id: \.key) { g in
+                        VStack(spacing: 6) {
+                            HStack(alignment: .top, spacing: 14) { ForEach(g.nodes) { node($0, compact: true) } }
+                            Text(g.title).font(.caption).foregroundStyle(Palette.muted)
+                                .multilineTextAlignment(.center).frame(maxWidth: CGFloat(max(g.nodes.count, 1)) * (narrow + 26))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func node(_ n: TreeNode, compact: Bool) -> some View {
+        let w = compact ? narrow : wide
+        switch n.kind {
+        case .person(let p, let note):
+            PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id]) { tapped(p.id) }
+                .treeNode(n.key)
+        case .unnamed(let p):
+            EmptyBox(title: "Add parent's name", detail: "", compact: compact, width: w) { onName(p) }
+                .treeNode(n.key)
+        case .slot(let s):
+            EmptyBox(title: s.title, detail: s.detail, compact: compact, width: w) { onAdd(s) }
+                .treeNode(n.key)
+        }
+    }
+
+    // MARK: Overlays
+
+    private var topBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !isRootFocus {
+                Button { focusID = rootID } label: {
+                    Label(app.isKeeper ? "Back to you" : "Back to the start", systemImage: "arrow.uturn.backward")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                        .padding(.horizontal, 12).frame(minHeight: 44)
+                        .background(Palette.card, in: Capsule())
+                        .overlay(Capsule().stroke(Palette.divider))
+                }
+                .buttonStyle(.plain)
+            } else if app.canEdit {
+                Text("Tap a dashed box to add someone. Tap a person to centre on them.")
+                    .font(.caption).foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Palette.card.opacity(0.95), in: Capsule())
+            }
+        }
+        .padding(12)
+    }
+
+    private var zoomControls: some View {
+        VStack(spacing: 0) {
+            zoomButton("plus.magnifyingglass", "Zoom in") { zoom = min(zoom * 1.25, 1.8) }
+            Divider().frame(width: 30)
+            zoomButton("minus.magnifyingglass", "Zoom out") { zoom = max(zoom / 1.25, 0.6) }
+            Divider().frame(width: 30)
+            zoomButton("scope", "Centre on \(focus?.givenName ?? "them")") { zoom = 1; centre(animated: true) }
+        }
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Palette.divider))
+        .padding(12)
+    }
+
+    private func zoomButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func tapped(_ id: UUID) {
+        if reduceMotion { focusID = id } else { withAnimation(.easeInOut(duration: 0.3)) { focusID = id } }
+    }
+
+    /// Scrolls so the person in the middle is in the middle of the screen, at the current zoom.
+    private func centre(animated: Bool) {
+        // The person actually in the middle (the start person when the chosen one no longer exists).
+        guard let r = rects["centre:\(focus?.id ?? rootID)"], viewport != .zero else { return }
+        pendingCentre = false
+        // When the scaled tree is narrower than the screen it is centred, so offset by that margin.
+        let marginX = max((viewport.width - natural.width * scale) / 2, 0)
+        let x = max(r.midX * scale + marginX - viewport.width / 2, 0), y = max(r.midY * scale - viewport.height / 2, 0)
+        if animated && !reduceMotion { withAnimation { position.scrollTo(point: CGPoint(x: x, y: y)) } }
+        else { position.scrollTo(point: CGPoint(x: x, y: y)) }
+    }
+
+    // MARK: Lines
+
+    private func draw(_ edges: [TreeEdge], rects r: [String: CGRect], in ctx: inout GraphicsContext) {
+        let solid = StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+        let dashed = StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [4, 4])
+        for e in edges {
+            var path = Path()
+            switch e.kind {
+            case .couple(let a, let b):
+                guard let ra = r[a], let rb = r[b] else { continue }
+                let (left, right) = ra.midX < rb.midX ? (ra, rb) : (rb, ra)
+                let y = min(left.midY, right.midY)
+                path.move(to: CGPoint(x: left.maxX, y: y)); path.addLine(to: CGPoint(x: right.minX, y: y))
+            case .parentChild(let parents, let child):
+                let ps = parents.compactMap { r[$0] }
+                guard let c = r[child], !ps.isEmpty else { continue }
+                let joinY = (ps.map(\.maxY).max() ?? 0) + 10
+                let xs = ps.map(\.midX)
+                for p in ps { path.move(to: CGPoint(x: p.midX, y: p.maxY)); path.addLine(to: CGPoint(x: p.midX, y: joinY)) }
+                if xs.count > 1 {
+                    path.move(to: CGPoint(x: xs.min()!, y: joinY)); path.addLine(to: CGPoint(x: xs.max()!, y: joinY))
+                }
+                let startX = xs.reduce(0, +) / CGFloat(xs.count)
+                let busY = max(c.minY - 14, joinY)
+                path.move(to: CGPoint(x: startX, y: joinY))
+                path.addLine(to: CGPoint(x: startX, y: busY))
+                path.addLine(to: CGPoint(x: c.midX, y: busY))
+                path.addLine(to: CGPoint(x: c.midX, y: c.minY))
+            }
+            ctx.stroke(path, with: .color(e.dashed ? Palette.orchidMist : Palette.divider), style: e.dashed ? dashed : solid)
+        }
+    }
+
+    // MARK: Layout
+
+    struct TreeGroup { let key: String; let title: String; let nodes: [TreeNode] }
+    struct Layout {
+        var grand: [TreeGroup] = []
+        var parents: [TreeNode] = []
+        var siblings: [TreeNode] = []
+        var partners: [TreeNode] = []
+        var childGroups: [TreeGroup] = []
+        var edges: [TreeEdge] = []
+    }
+
+    private func key(_ id: UUID) -> String { "p:\(id)" }
+
+    /// A person's parents as boxes (step-parents tagged), then empty boxes up to two real parents.
+    private func parentNodes(of child: PersonData) -> [TreeNode] {
+        let real = graph.familyParents(of: child.id)
+        var out: [TreeNode] = sortedParents(of: child.id).compactMap { id in
+            guard let p = person(id) else { return nil }
+            if p.givenName == FamilyBuilder.unknownParentName && app.canEdit { return TreeNode(key: key(id), kind: .unnamed(p)) }
+            return TreeNode(key: key(id), kind: .person(p, note: real.contains(id) ? nil : "Step-parent"))
+        }
+        if app.canEdit && real.count < 2 {
+            for i in 0..<(2 - real.count) {
+                out.append(TreeNode(key: "s:parent:\(child.id):\(i)", kind: .slot(parentSlot(for: child, index: i, existing: real))))
+            }
+        }
+        return out
+    }
+
+    /// Lines from a row of parent boxes to one child: one bus from the real parents, a dashed line from each
+    /// step-parent and from each empty parent box.
+    private func parentEdges(_ nodes: [TreeNode], to child: UUID) -> [TreeEdge] {
+        let real = Set(graph.familyParents(of: child))
+        let all = Set(graph.parents(of: child))
+        var edges: [TreeEdge] = []
+        let solid = nodes.filter { $0.personID.map(real.contains) ?? false }.map(\.key)
+        if !solid.isEmpty { edges.append(TreeEdge(kind: .parentChild(parents: solid, child: key(child)))) }
+        for n in nodes {
+            if let id = n.personID, all.contains(id), !real.contains(id) {
+                edges.append(TreeEdge(kind: .parentChild(parents: [n.key], child: key(child)), dashed: true))
+            }
+            if case .slot(let s) = n.kind, s.anchor.id == child {
+                edges.append(TreeEdge(kind: .parentChild(parents: [n.key], child: key(child)), dashed: true))
+            }
+        }
+        // Couples among these parents.
+        let people = nodes.compactMap(\.personID)
+        for (i, a) in people.enumerated() {
+            for b in people.dropFirst(i + 1) where graph.partners(of: a).contains(b) {
+                edges.append(TreeEdge(kind: .couple(key(a), key(b)), dashed: graph.partnershipEnded(a, b)))
+            }
+        }
+        return edges
+    }
+
+    private func makeLayout(_ focus: PersonData) -> Layout {
+        var l = Layout()
+        // Grandparents: one group per parent of the focus.
+        for pid in sortedParents(of: focus.id) {
+            guard let parent = person(pid) else { continue }
+            let nodes = parentNodes(of: parent)
+            guard !nodes.isEmpty else { continue }
+            let title = parent.givenName == FamilyBuilder.unknownParentName ? "Their parents" : "\(parent.givenName)'s parents"
+            l.grand.append(TreeGroup(key: pid.uuidString, title: title, nodes: nodes))
+            l.edges += parentEdges(nodes, to: pid)
+        }
+        // Parents.
+        l.parents = parentNodes(of: focus)
+        // Brothers and sisters, oldest first, then an empty box.
+        let sibs = graph.siblings(of: focus.id).sorted { (person($0)?.birthYear ?? 9999) < (person($1)?.birthYear ?? 9999) }
+        l.siblings = sibs.compactMap { id in
+            person(id).map { TreeNode(key: key(id), kind: .person($0, note: graph.isHalfSibling(focus.id, id) ? "Half-sibling" : nil)) }
+        }
+        if app.canEdit {
+            l.siblings.insert(TreeNode(key: "s:sibling", kind: .slot(slot(.sibling, of: focus, title: "Add brother or sister", detail: ""))), at: 0)
+        }
+        l.edges += parentEdges(l.parents, to: focus.id)
+        for id in sibs { l.edges += parentEdges(l.parents, to: id).filter { if case .couple = $0.kind { return false }; return true } }
+        // Partners: current first, then former; then an empty box.
+        let partners = graph.partners(of: focus.id).sorted { a, b in
+            let ea = graph.partnershipEnded(focus.id, a) ? 1 : 0, eb = graph.partnershipEnded(focus.id, b) ? 1 : 0
+            return (ea, person(a)?.givenName ?? "") < (eb, person(b)?.givenName ?? "")
+        }
+        l.partners = partners.compactMap { id in
+            person(id).map { TreeNode(key: key(id), kind: .person($0, note: graph.partnershipEnded(focus.id, id) ? "Former partner" : "Partner")) }
+        }
+        for id in partners {
+            l.edges.append(TreeEdge(kind: .couple(key(focus.id), key(id)), dashed: graph.partnershipEnded(focus.id, id)))
+        }
+        if app.canEdit {
+            l.partners.append(TreeNode(key: "s:partner", kind: .slot(slot(.partner, of: focus,
+                title: partners.isEmpty ? "Add partner" : "Add another partner",
+                detail: partners.isEmpty ? "Spouse or partner" : "Current or former"))))
+            l.edges.append(TreeEdge(kind: .couple(key(focus.id), "s:partner"), dashed: true))
+        }
+        // Children, grouped by their other parent.
+        let kids = graph.children(of: focus.id)
+        let groups = childGroups(of: focus.id, children: kids, partners: partners)
+        if !kids.isEmpty || app.canEdit {
+            for g in groups {
+                var nodes: [TreeNode] = g.children.compactMap { id in
+                    person(id).map { TreeNode(key: key(id), kind: .person($0, note: isStepchild(id, of: focus.id) ? "Stepchild" : nil)) }
+                }
+                for id in g.children {
+                    let real = Set(graph.familyParents(of: id))
+                    let ps = [focus.id] + (g.otherParent.map { [$0] } ?? [])
+                    let solid = ps.filter(real.contains).map(key)
+                    if !solid.isEmpty { l.edges.append(TreeEdge(kind: .parentChild(parents: solid, child: key(id)))) }
+                    else { l.edges.append(TreeEdge(kind: .parentChild(parents: [key(focus.id)], child: key(id)), dashed: true)) }
+                }
+                if app.canEdit {
+                    var s = slot(.child, of: focus, title: "Add child", detail: "")
+                    var o = s.options; o.otherParentID = g.otherParent
+                    let other = g.otherParent.flatMap { person($0)?.givenName }
+                    s = TreeSlot(anchor: focus, relation: .child, options: o, title: "Add child",
+                                 detail: other.map { "with \($0)" } ?? "")
+                    let k = "s:child:\(g.key)"
+                    nodes.append(TreeNode(key: k, kind: .slot(s)))
+                    l.edges.append(TreeEdge(kind: .parentChild(parents: [key(focus.id)] + (g.otherParent.map { [key($0)] } ?? []),
+                                                               child: k), dashed: true))
+                }
+                l.childGroups.append(TreeGroup(key: g.key, title: groupTitle(focus: focus, otherParent: g.otherParent, single: groups.count == 1),
+                                           nodes: nodes))
+            }
+        }
+        return l
+    }
+
+    private func isStepchild(_ child: UUID, of parent: UUID) -> Bool {
+        graph.relationships.contains { $0.kind == .parent && $0.fromID == parent && $0.toID == child && $0.qualifier == .step }
+    }
+
+    struct ChildGroup { let key: String; let otherParent: UUID?; let children: [UUID] }
+
+    private func childGroups(of id: UUID, children: [UUID], partners: [UUID]) -> [ChildGroup] {
+        var byOther: [UUID?: [UUID]] = [:]
+        for c in children { byOther[graph.otherParent(of: c, besides: id), default: []].append(c) }
+        let sortKids: ([UUID]) -> [UUID] = { $0.sorted { (person($0)?.birthYear ?? 9999) < (person($1)?.birthYear ?? 9999) } }
+        var groups: [ChildGroup] = []
+        // One group per partner (even with no children yet, so "Add child with ..." is always there).
+        for p in partners { groups.append(ChildGroup(key: p.uuidString, otherParent: p, children: sortKids(byOther[p] ?? []))) }
+        // Children whose other parent isn't a recorded partner.
+        for (other, kids) in byOther where other.map({ !partners.contains($0) }) ?? true {
+            if let other { groups.append(ChildGroup(key: other.uuidString, otherParent: other, children: sortKids(kids))) }
+        }
+        let alone = sortKids(byOther[nil] ?? [])
+        if partners.isEmpty || !alone.isEmpty { groups.append(ChildGroup(key: "none", otherParent: nil, children: alone)) }
+        return groups
+    }
+
+    private func groupTitle(focus: PersonData, otherParent: UUID?, single: Bool) -> String {
+        let whose = you ? "Your children" : "\(focus.givenName)'s children"
+        guard let other = otherParent, let name = person(other)?.givenName else {
+            return single ? whose : "\(whose), other parent not recorded"
+        }
+        return "\(whose) with \(name)"
+    }
+
+    // MARK: Helpers
+
+
+    private func sortedParents(of id: UUID) -> [UUID] {
+        graph.parents(of: id).sorted {
+            ((person($0)?.side.rawValue ?? ""), person($0)?.givenName ?? "") < ((person($1)?.side.rawValue ?? ""), person($1)?.givenName ?? "")
+        }
+    }
+
+    private func slot(_ r: AddRelation, of anchor: PersonData, title: String, detail: String) -> TreeSlot {
+        TreeSlot(anchor: anchor, relation: r, options: builder.defaultOptions(for: r, of: anchor), title: title, detail: detail)
+    }
+
+    /// The keeper's two empty parent boxes go on the two sides; other people's follow the suggested line.
+    private func parentSlot(for child: PersonData, index: Int, existing: [UUID]) -> TreeSlot {
+        var o = builder.defaultOptions(for: .parent, of: child)
+        let isKeeperChild = child.id == rootID && app.isKeeper
+        if isKeeperChild && existing.isEmpty {
+            let p = builder.rootParentPlacements()[index]
+            o.side = p.side; o.isPrivate = p.isPrivate; o.newLine = p.newLine
+        }
+        let detail: String
+        if o.isPrivate { detail = "Only you see them" }
+        else if let n = o.newLine, n.id == o.side { detail = n.name }
+        else { detail = o.side == .core ? "" : app.lineName(o.side) }
+        return TreeSlot(anchor: child, relation: .parent, options: o, title: "Add parent", detail: detail)
+    }
+}
+
+// MARK: Pieces
+
+/// A recorded person in the tree.
+struct PersonBox: View {
+    @EnvironmentObject private var app: AppState
+    let person: PersonData
+    var compact = false
+    var isFocus = false
+    var label: String?
+    var width: CGFloat = 108
+    /// A short relationship word under the name, such as "Former partner" or "Half-sibling".
+    var note: String? = nil
+    /// The attachment of the person's first photo, shown as their portrait.
+    var portrait: UUID? = nil
+    var action: (() -> Void)?
+
+    var body: some View {
+        if let action {
+            Button(action: action) { card }
+                .buttonStyle(.plain)
+                .accessibilityLabel(accessibilityText)
+                .accessibilityHint("Shows the tree around them")
+        } else {
+            card
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityText)
+        }
+    }
+
+    private var card: some View {
+        VStack(spacing: 4) {
+            if let portrait {
+                SealedImage(attachmentID: portrait)
+                    .frame(width: compact ? 44 : 56, height: compact ? 44 : 56)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(ring, lineWidth: 2))
+                    .accessibilityHidden(true)
+            } else {
+                InitialBadge(person: person, size: compact ? 44 : 56)
+            }
+            Text(label ?? person.givenName)
+                .font(Typeface.serif(compact ? 15 : 17, relativeTo: .headline)).foregroundStyle(Palette.ink)
+                .lineLimit(2).multilineTextAlignment(.center)
+            if !person.familyName.isEmpty && label == nil {
+                Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(1)
+            }
+            if let years = years { Text(years).font(.caption2).foregroundStyle(Palette.muted) }
+            if let note { Tag(text: note, kind: .plum) }
+            else if person.side.isLine { SideTag(side: person.side) } // the line in words, not only color
+        }
+        .frame(width: width)
+        .frame(minHeight: min(width, 120))
+        .padding(6)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .stroke(isFocus ? Palette.antiqueGold : Palette.divider, lineWidth: isFocus ? 2.5 : 1))
+        .overlay(alignment: .top) {
+            // The family line's color along the top edge; the line's name is on the person's profile.
+            if let c = app.lineColor(person.side) {
+                Capsule().fill(Palette.line(c).ink).frame(width: width * 0.4, height: 4).padding(.top, 3)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var ring: Color { app.lineColor(person.side).map { Palette.line($0).ink } ?? Palette.orchidMist }
+
+    private var years: String? {
+        let b = person.birthYear.map(String.init), d = person.deathYear.map(String.init)
+        switch (b, d) {
+        case let (b?, d?): return "\(b) – \(d)"
+        case let (b?, nil): return person.isLiving ? "b. \(b)" : "\(b) –"
+        case let (nil, d?): return "d. \(d)"
+        default: return nil
+        }
+    }
+
+    private var accessibilityText: String {
+        [label == nil ? nil : "You,", person.givenName, person.familyName, years, note.map { ", \($0)" },
+         person.side.isLine ? ", \(app.lineName(person.side))" : nil].compactMap { $0 }.joined(separator: " ")
+    }
+}
+
+/// An empty dashed box that adds a relative in that spot.
+struct EmptyBox: View {
+    let title: String
+    let detail: String
+    var compact = false
+    var width: CGFloat = 108
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(Palette.mulberry).accessibilityHidden(true)
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                    .multilineTextAlignment(.center).lineLimit(3)
+                if !detail.isEmpty { Text(detail).font(.caption2).foregroundStyle(Palette.muted).multilineTextAlignment(.center) }
+            }
+            .frame(width: width)
+            .frame(minHeight: min(width, 120))
+            .padding(6)
+            .background(Palette.plumTint.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Palette.mulberry, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(detail.isEmpty ? title : "\(title), \(detail)")
+    }
+}

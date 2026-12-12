@@ -1,0 +1,9 @@
+{
+  "name": "sinew-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "deploy": "echo 'Deploying changes a live service: needs Graham'\\''s go. Run: npx wrangler deploy' && exit 1"
+  }
+}
