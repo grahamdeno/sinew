@@ -11,6 +11,9 @@ struct TreeView: View {
     @State private var filter: Filter = .everyone
     @State private var search = ""
     @State private var adding = false
+    @State private var quickAdd: QuickAddTarget?
+
+    struct QuickAddTarget: Identifiable { let id = UUID(); let anchor: PersonData; let relation: AddRelation }
 
     enum Filter: String, CaseIterable, Identifiable { case everyone, sideA, sideB; var id: String { rawValue } }
 
@@ -78,18 +81,32 @@ struct TreeView: View {
                     }
                 }
                 if app.canEdit {
-                    Button { adding = true } label: {
+                    if let rootID, let me = people.first(where: { $0.id == rootID }) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Add to your tree").font(.headline).foregroundStyle(Palette.ink)
+                            Text(missingHint).font(.caption).foregroundStyle(Palette.muted)
+                            AddRelativesBar { quickAdd = QuickAddTarget(anchor: me.data, relation: $0) }
+                            Text("Or open anyone in the tree to add their parents, partner, children or siblings.")
+                                .font(.caption).foregroundStyle(Palette.muted)
+                        }
+                        .cardStyle()
+                    }
+                    Button { app.showInterview = true } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "plus.circle.fill").font(.title2).foregroundStyle(Palette.antiqueGold)
+                            Image(systemName: "questionmark.bubble.fill").font(.title2).foregroundStyle(Palette.antiqueGold)
                             VStack(alignment: .leading) {
-                                Text("Add a relative").font(.headline).foregroundStyle(Palette.ink)
-                                Text(missingHint).font(.caption).foregroundStyle(Palette.muted)
+                                Text("Build your tree by answering questions").font(.headline).foregroundStyle(Palette.ink)
+                                Text("Parents, brothers and sisters, children, grandparents. A few minutes.")
+                                    .font(.caption).foregroundStyle(Palette.muted)
                             }
                             Spacer()
                         }
                         .cardStyle()
                     }
                     .buttonStyle(.plain)
+                    Button("Add someone not connected yet") { adding = true }
+                        .font(.subheadline).foregroundStyle(Palette.mulberry)
+                        .frame(minHeight: 44)
                 }
             }
             .padding(20)
@@ -99,6 +116,8 @@ struct TreeView: View {
         .navigationTitle("Family")
         .navigationDestination(for: UUID.self) { PersonView(personID: $0) }
         .sheet(isPresented: $adding) { NavigationStack { PersonEditor(original: nil) } }
+        .sheet(item: $quickAdd) { t in NavigationStack { QuickAddSheet(anchor: t.anchor, relation: t.relation) } }
+        .sheet(isPresented: $app.showInterview) { NavigationStack { FamilyInterviewView() } }
         .refreshable { await app.refreshSharing() }
     }
 

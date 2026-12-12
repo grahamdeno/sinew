@@ -92,7 +92,17 @@ final class AppState: ObservableObject {
         let s = FamilySettings(familyName: familyName, sideAName: sideA, sideBName: sideB, keeperID: me.id)
         container.mainContext.insert(s)
         try? container.mainContext.save()
+        showInterview = true
         objectWillChange.send()
+    }
+
+    /// Opens the guided family interview; set once a new family is started.
+    @Published var showInterview = false
+
+    /// Saves several records in order (people before the links between them). Stops at the first failure.
+    func commitAll(_ payloads: [RecordPayload], note: String = "") async -> Bool {
+        for p in payloads { guard await commit(p, note: note) else { return false } }
+        return true
     }
 
     // MARK: Saving changes

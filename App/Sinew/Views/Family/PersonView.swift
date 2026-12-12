@@ -15,6 +15,7 @@ struct PersonView: View {
     @State private var addingStory = false
     @State private var addingCondition = false
     @State private var section: Part = .stories
+    @State private var addingRelative: AddRelation?
     @StateObject private var player = AudioPlayer()
 
     enum Part: String, CaseIterable { case stories = "Stories", photos = "Photos", documents = "Docs", health = "Health" }
@@ -30,6 +31,9 @@ struct PersonView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header(person)
+                    if app.canEdit {
+                        AddRelativesBar { addingRelative = $0 }
+                    }
                     if !person.notes.isEmpty { Text(person.notes).foregroundStyle(Palette.ink).cardStyle() }
                     Picker("Section", selection: $section) {
                         Text("Stories \(myStories.count)").tag(Part.stories)
@@ -58,6 +62,7 @@ struct PersonView: View {
                 }
             }
             .sheet(isPresented: $editing) { NavigationStack { PersonEditor(original: person.data) } }
+            .sheet(item: $addingRelative) { r in NavigationStack { QuickAddSheet(anchor: person.data, relation: r) } }
             .sheet(isPresented: $addingStory) { NavigationStack { StoryEditor(about: [personID]) } }
             .sheet(isPresented: $addingCondition) { NavigationStack { ConditionEditor(original: nil, personID: personID) } }
             .onDisappear { player.stop() }
@@ -88,9 +93,11 @@ struct PersonView: View {
         let graph = FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data))
         let names: ([UUID]) -> String = { ids in ids.compactMap { id in people.first { $0.id == id }?.givenName }.joined(separator: ", ") }
         let parents = names(graph.parents(of: p.id)), partners = names(graph.partners(of: p.id)), children = names(graph.children(of: p.id))
+        let siblings = names(graph.siblings(of: p.id))
         VStack(alignment: .leading, spacing: 2) {
             if !parents.isEmpty { Text("Parents: \(parents)") }
             if !partners.isEmpty { Text("Partner: \(partners)") }
+            if !siblings.isEmpty { Text("Siblings: \(siblings)") }
             if !children.isEmpty { Text("Children: \(children)") }
         }
         .font(.caption).foregroundStyle(Palette.muted)
