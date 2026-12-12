@@ -94,6 +94,8 @@ struct SharingState: Codable, Equatable {
     var restoredNeedsMerge = false
     /// Keeper: the keeper agreed to replace records this phone can't open with deletions (SR-02).
     var dropUnreadable = false
+    /// Keeper: scopes with a record write whose reply hasn't arrived; the next sync catches up first (RS-03).
+    var unconfirmedScopes: [String] = []
     var seen: [String: Seen] = [:]
     var seenSeq: [String: Int] = [:]
     var wasMember = false
@@ -111,7 +113,7 @@ struct SharingState: Codable, Equatable {
     // Missing fields decode to their defaults, so later builds can add state without losing it (CR-29).
     enum CodingKeys: String, CodingKey {
         case published, heads, granted, pendingMembers, confirmedWidening, seen, seenSeq, wasMember, unopenedSuggestions
-        case pendingRemovals, restoredNeedsMerge, dropUnreadable
+        case pendingRemovals, restoredNeedsMerge, dropUnreadable, unconfirmedScopes
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -127,6 +129,7 @@ struct SharingState: Codable, Equatable {
         pendingRemovals = try c.decodeIfPresent([String].self, forKey: .pendingRemovals) ?? []
         restoredNeedsMerge = try c.decodeIfPresent(Bool.self, forKey: .restoredNeedsMerge) ?? false
         dropUnreadable = try c.decodeIfPresent(Bool.self, forKey: .dropUnreadable) ?? false
+        unconfirmedScopes = try c.decodeIfPresent([String].self, forKey: .unconfirmedScopes) ?? []
     }
 }
 
@@ -523,6 +526,12 @@ struct KeeperSync {
     }
 
     func publish(_ manifest: Manifest, retry: Bool) async throws -> Report {
+        // A write whose reply was lost last time: take the relay's revs before planning (RS-03).
+        for raw in local.sharing.unconfirmedScopes {
+            if let scope = Scope(rawValue: raw), manifest.isLive(scope) { try await adoptRevs(scope) }
+        }
+        local.sharing.unconfirmedScopes = []
+        try local.save()
         var (writes, report) = try await plan(manifest)
         // Retired scopes are gone from the relay; forget them.
         local.sharing.published = local.sharing.published.filter { k, _ in
@@ -539,9 +548,15 @@ struct KeeperSync {
                                     object: try RecordEnvelope.seal(w.payload, familyID: manifest.familyID, scope: scope,
                                                                     epoch: epoch, rev: w.rev, key: key, keeper: me.signing))
                 }
+                if !local.sharing.unconfirmedScopes.contains(scope.rawValue) {
+                    local.sharing.unconfirmedScopes.append(scope.rawValue)
+                    try local.save()
+                }
                 do {
                     try await relay.putRecords(items, scope: scope)
+                    local.sharing.unconfirmedScopes.removeAll { $0 == scope.rawValue }
                 } catch let e as RelayError where e.isConflict && retry {
+                    local.sharing.unconfirmedScopes.removeAll { $0 == scope.rawValue }
                     // The relay already has newer revs (a lost reply, or a restore): adopt them and plan again (CR-15).
                     for s in manifest.liveScopes { try await adoptRevs(s) }
                     return try await publish(manifest, retry: false)
@@ -563,11 +578,15 @@ struct KeeperSync {
         for (id, rev) in try await relay.revs(scope) {
             let k = SharingState.key(scope, id)
             if var p = local.sharing.published[k] {
-                if p.rev < rev { p.rev = rev; p.hash = "" }
+                if p.rev < rev {
+                    p.rev = rev
+                    if p.hash != SharingState.Published.unknown { p.hash = ""; p.deleted = false }
+                }
                 local.sharing.published[k] = p
             } else {
-                // Unknown to this phone: never turned into a deletion (SR-01); rewritten if this phone holds it.
-                local.sharing.published[k] = .init(rev: rev, hash: SharingState.Published.unknown, type: .person, epoch: 0, deleted: false)
+                // This phone is the only writer and a restore always merges first, so a record it never recorded is
+                // one whose reply was lost: rewritten if this phone holds it, otherwise deleted (RS-03).
+                local.sharing.published[k] = .init(rev: rev, hash: "", type: .person, epoch: 0, deleted: false)
             }
         }
         try local.save()
@@ -646,23 +665,30 @@ struct KeeperSync {
             for k in m.keepers where readable.member(k.memberID) == nil { readable.members.append(k) }
         }
         var opened: [(String, Scope, RecordEnvelope, RecordPayload)] = []
+        // Where each record ID may be live on the relay: copies opened now, copies merged in an earlier run that
+        // stopped, and copies this phone can't open (which might be live). A deletion is applied only when no other
+        // scope may hold the record, so a resumed merge never loses something that moved (RS-01).
+        var maybeLiveIn: [String: Set<Scope>] = [:]
         for scope in manifest.liveScopes {
             for object in try await relay.records(scope) {
                 guard let env = try? WireJSON.decode(RecordEnvelope.self, object.body), env.scope == scope else { continue }
                 let k = SharingState.key(scope, env.recordID)
-                if let p = local.sharing.published[k], p.rev >= env.rev, p.hash != "", p.hash != SharingState.Published.unknown { continue }
+                if let p = local.sharing.published[k], p.rev >= env.rev, p.hash != "", p.hash != SharingState.Published.unknown {
+                    if !p.deleted { maybeLiveIn[env.recordID, default: []].insert(scope) }
+                    continue
+                }
                 if let (e, payload) = try? RecordEnvelope.open(object, manifest: readable, keys: { s, e in keys.key(s, epoch: e) }) {
                     opened.append((k, scope, e, payload))
+                    if !payload.isDeletion { maybeLiveIn[e.recordID, default: []].insert(scope) }
                 } else {
                     local.sharing.published[k] = .init(rev: env.rev, hash: SharingState.Published.unknown, type: .person,
                                                        epoch: env.epoch, deleted: false)
+                    maybeLiveIn[env.recordID, default: []].insert(scope)
                     result.unreadable += 1
                 }
             }
         }
-        // A deletion that is really a move (the record is live in another scope) is not applied.
-        var liveIn: [String: Set<Scope>] = [:]
-        for (_, scope, e, p) in opened where !p.isDeletion { liveIn[e.recordID, default: []].insert(scope) }
+        let liveIn = maybeLiveIn
         for (k, scope, env, payload) in opened.sorted(by: { SyncCore.applyOrder($0.3) < SyncCore.applyOrder($1.3) }) {
             if payload.isDeletion {
                 if liveIn[env.recordID, default: []].subtracting([scope]).isEmpty, local.hasRecord(payload) {
@@ -678,6 +704,16 @@ struct KeeperSync {
             local.sharing.published[k] = .init(rev: env.rev, hash: hash, type: payload.type, epoch: env.epoch,
                                                deleted: payload.isDeletion)
             try local.save()
+        }
+        // The members list follows the manifest, which this phone can always read (RS-02).
+        let localMembers = Dictionary(local.localMembers().map { ($0.memberID, $0) }, uniquingKeysWith: { a, _ in a })
+        for m in manifest.members where m.role != .keeper && localMembers[m.memberID] == nil {
+            local.apply(.member(MemberData(memberID: m.memberID, name: "Relative (name not in this backup)", role: m.role,
+                                           scopes: m.scopes)))
+        }
+        let pending = Set(local.sharing.pendingMembers.map(\.memberID))
+        for id in localMembers.keys where manifest.member(id) == nil && !pending.contains(id) {
+            local.apply(.deletion(type: .member, recordID: "member-\(id)"))
         }
         local.sharing.restoredNeedsMerge = false
         try local.save()

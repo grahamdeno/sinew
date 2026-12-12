@@ -499,6 +499,92 @@ final class SyncCoreTests: XCTestCase {
         XCTAssertEqual(again.waitingForConfirmation.count, 1)
     }
 
+    // MARK: Fable's re-check (RS-01 to RS-03)
+
+    func testResumedMergeKeepsMovedRecords() async throws {
+        for samePhone in [false, true] {
+            server = MemoryRelayServer()
+            let k = try await startFamily()
+            let daughter = try await admit(k, scopes: [.core, .sideA, .sideB])
+            let b = backup(k)
+            var moved = mom
+            moved.side = .sideB   // same readers: a move without confirmation
+            k.local.put(.person(moved))
+            let file = UUID()
+            k.local.files[file] = Data("jpeg".utf8)
+            k.local.put(.photo(PhotoData(attachmentID: file, caption: "Later", personIDs: [me.id])))
+            try await k.keeper.sync()
+            let n = samePhone ? k : Phone(server: server, familyID: familyID, pin: k.pin)
+            restore(b, into: n)
+            n.local.files = [:]
+            if !samePhone { try await n.keeper.reclaim(recovery: recovery) }
+            var downloads = 0
+            server.failBefore = { name in
+                if name == "blob" { downloads += 1; return downloads == 1 }
+                return false
+            }
+            do { try await n.keeper.sync(); XCTFail() } catch {}   // the merge stops at the file
+            server.failBefore = { _ in false }
+            try await n.keeper.sync()
+            XCTAssertTrue(names(n).contains("Mom"), "samePhone \(samePhone)")
+            _ = try await daughter.member.pull()
+            XCTAssertTrue(names(daughter).contains("Mom"), "samePhone \(samePhone)")
+        }
+    }
+
+    func testMoveIntoRekeyedScopeWithOlderBackupIsKept() async throws {
+        let k = try await startFamily()
+        let daughter = try await admit(k, scopes: [.core, .sideA, .sideB])
+        let brother = try await admit(k, scopes: [.core, .sideA])
+        let b = backup(k)
+        k.local.payloads["member-\(brother.identity.memberID)|member"] = nil
+        k.local.sharing.pendingRemovals.append(brother.identity.memberID)
+        try await k.keeper.sync()   // core and sideA re-keyed
+        var moved = wifeDad
+        moved.side = .sideA
+        k.local.put(.person(moved))
+        try await k.keeper.sync()
+        let n = Phone(server: server, familyID: familyID, pin: k.pin)
+        restore(b, into: n)
+        try await n.keeper.reclaim(recovery: recovery)
+        try await n.keeper.sync()
+        XCTAssertTrue(names(n).contains("Wife's dad"), "The old scope's deletion isn't applied while an unreadable copy may be live")
+        _ = daughter
+    }
+
+    func testMembersFollowTheManifestAfterAnOlderBackup() async throws {
+        let k = try await startFamily()
+        let brother = try await admit(k, scopes: [.core, .sideA])
+        let b = backup(k)
+        k.local.payloads["member-\(brother.identity.memberID)|member"] = nil
+        k.local.sharing.pendingRemovals.append(brother.identity.memberID)
+        try await k.keeper.sync()
+        let son = try await admit(k, scopes: [.core])
+        let n = Phone(server: server, familyID: familyID, pin: k.pin)
+        restore(b, into: n)
+        try await n.keeper.reclaim(recovery: recovery)
+        try await n.keeper.sync()
+        let ids = Set(n.local.localMembers().map(\.memberID))
+        XCTAssertTrue(ids.contains(son.identity.memberID), "Shown so the keeper can see and remove them")
+        XCTAssertFalse(ids.contains(brother.identity.memberID), "Not listed again after being removed")
+        XCTAssertNil(server.manifest?.member(brother.identity.memberID))
+    }
+
+    func testLostReplyThenLocalDeleteLeavesTheLineReadable() async throws {
+        let k = try await startFamily()
+        let daughter = try await admit(k, scopes: [.core, .sideA, .sideB])
+        let stray = PersonData(givenName: "Stray", side: .sideA)
+        k.local.put(.person(stray))
+        server.loseReply = { $0 == "batch" }
+        do { try await k.keeper.sync(); XCTFail() } catch {}
+        server.loseReply = { _ in false }
+        k.local.payloads[stray.id.uuidString + "|person"] = nil
+        try await k.keeper.sync()
+        let r = try await daughter.member.pull()
+        XCTAssertEqual(r, .updated)
+        XCTAssertFalse(names(daughter).contains("Stray"))
+    }
+
     // MARK: Inbox (CR-08, CR-20)
 
     func testInboxRefusesMemberChangesAndKeepsUnopened() async throws {
