@@ -588,7 +588,12 @@ final class SyncCoreTests: XCTestCase {
     func testTakenAwayLineAndRoleDontComeBackAfterAnOlderBackup() async throws {
         let k = try await startFamily()
         let brother = try await admit(k, scopes: [.core, .sideA], role: .contributor)
+        let cousin = try await admit(k, scopes: [.core, .sideA])
         let b = backup(k)
+        // A removal first, so core gets a key the backup lacks and the newer member record can't be opened (RU-01).
+        k.local.payloads["member-\(cousin.identity.memberID)|member"] = nil
+        k.local.sharing.pendingRemovals.append(cousin.identity.memberID)
+        try await k.keeper.sync()
         k.local.put(.member(MemberData(memberID: brother.identity.memberID, name: "Relative", role: .viewer, scopes: [.core])))
         try await k.keeper.sync()
         let n = Phone(server: server, familyID: familyID, pin: k.pin)
