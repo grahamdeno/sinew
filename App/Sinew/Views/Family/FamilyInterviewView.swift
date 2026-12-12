@@ -112,7 +112,7 @@ struct FamilyInterviewView: View {
             if step == .partnersParents {
                 Section {
                     PlacementPicker(title: "Family line", options: $partnersOptions,
-                                    newLineName: anchor(for: .partnersParents).map { "\($0.givenName)'s family" } ?? "Partner's family")
+                                    newLineName: "\(anchor.givenName)'s family")
                 } footer: {
                     Text("Your partner's family gets its own line, so you choose later which relatives see it.")
                 }
