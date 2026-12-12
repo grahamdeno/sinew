@@ -313,6 +313,11 @@ struct FamilyBuilder {
         for (q, o) in rows where !q.isEmpty {
             var options = o
             options.partnerOfOtherParent = false
+            // A second "new line" with the same name as one just made in this call joins that line.
+            if let n = options.newLine, n.id == options.side, !known.contains(where: { $0.id == n.id }),
+               let made = known.first(where: { $0.name == n.name && !lines.contains($0) }) {
+                options.side = made.id; options.newLine = made
+            }
             let step = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: rootID, lines: known)
                 .plan(adding: [q], as: .parent, of: anchor, options: options)
             for p in step {

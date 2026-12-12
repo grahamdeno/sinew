@@ -183,16 +183,21 @@ struct LinkExistingSheet: View {
         case .child: payloads = [.relationship(RelationshipData(fromID: person.id, toID: other, kind: .parent, qualifier: qualifier))]
         case .partner: payloads = [.relationship(RelationshipData(fromID: person.id, toID: other, kind: .spouse, ended: ended))]
         case .sibling:
-            // Give this person the sibling's parents (and the sibling this person's, if they have none).
+            // Brothers and sisters share parents. Copy them only to whichever of the two has none recorded, so
+            // nobody ends up with more than two parents.
             let theirs = graph.familyParents(of: other), mine = graph.familyParents(of: person.id)
-            for p in theirs where !mine.contains(p) {
-                payloads.append(.relationship(RelationshipData(fromID: p, toID: person.id, kind: .parent)))
-            }
-            if theirs.isEmpty {
-                for p in mine { payloads.append(.relationship(RelationshipData(fromID: p, toID: other, kind: .parent))) }
-            }
             if theirs.isEmpty && mine.isEmpty {
                 app.banner = "Add a parent to either of them first, then link them as brother or sister."
+                return
+            } else if mine.isEmpty {
+                for p in theirs { payloads.append(.relationship(RelationshipData(fromID: p, toID: person.id, kind: .parent))) }
+            } else if theirs.isEmpty {
+                for p in mine { payloads.append(.relationship(RelationshipData(fromID: p, toID: other, kind: .parent))) }
+            } else if Set(theirs).isDisjoint(with: mine) {
+                app.banner = "They already have different parents recorded. To make them half-siblings, add the shared parent to each of them from their profiles."
+                return
+            } else {
+                app.banner = "They already share a parent, so they're linked as brother or sister."
                 return
             }
         }

@@ -24,7 +24,7 @@ struct FamilyLinesView: View {
                                                              set: { names[l.id.rawValue] = $0 }))
                             .onSubmit { rename(l) }
                         Text("\(count(l.id))").font(.caption).foregroundStyle(Palette.muted)
-                            .accessibilityLabel("\(count(l.id)) people")
+                            .accessibilityLabel(count(l.id) == 1 ? "1 person" : "\(count(l.id)) people")
                     }
                     .frame(minHeight: 44)
                     .swipeActions { if count(l.id) == 0 { Button("Remove", role: .destructive) { removing = l } } }

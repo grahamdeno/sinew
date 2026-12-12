@@ -141,6 +141,9 @@ struct QuickAddSheet: View {
                                                             newLine: options!.newLine)
                         let other = builder.rootParentPlacements().first { $0 != first } ?? first
                         o.side = other.side; o.isPrivate = other.isPrivate; o.newLine = other.newLine
+                    } else if let line = options!.newLine, line.id == options!.side, o.newLine != nil {
+                        // Both parents of a partner belong on the same new line, not two lines with one name.
+                        o.side = line.id; o.newLine = line; o.isPrivate = options!.isPrivate
                     }
                     secondParent = o
                 }

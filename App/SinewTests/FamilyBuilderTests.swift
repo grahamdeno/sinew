@@ -382,6 +382,19 @@ final class FamilyLineTests: XCTestCase {
         XCTAssertEqual(out.filter { if case .line = $0 { return true } else { return false } }.count, 1)
     }
 
+    func testPartnersTwoParentsShareOneNewLine() {
+        let me = PersonData(givenName: "Graham", side: .core), wife = PersonData(givenName: "Claire", side: .core)
+        let rels = [RelationshipData(fromID: me.id, toID: wife.id, kind: .spouse)]
+        let b = FamilyBuilder(graph: FamilyGraph(people: [me, wife], relationships: rels), rootID: me.id)
+        // Each parent row gets its own defaults, so two different new lines with the same name.
+        let first = b.defaultOptions(for: .parent, of: wife), second = b.defaultOptions(for: .parent, of: wife)
+        XCTAssertNotEqual(first.side, second.side)
+        let out = b.planParents([(QuickPerson(givenName: "Joan"), first), (QuickPerson(givenName: "Bill"), second)], of: wife)
+        let sides = Set(out.compactMap { if case .person(let d) = $0 { return d.side } else { return nil } })
+        XCTAssertEqual(sides.count, 1, "both parents on one line")
+        XCTAssertEqual(out.filter { if case .line = $0 { return true } else { return false } }.count, 1)
+    }
+
     func testInvitationWithABadScopeIsRefusedWhole() {
         let base = "sinew://join?f=\(String(repeating: "a", count: 32))&p=\(String(repeating: "b", count: 64))&s=\(Data(repeating: 1, count: 32).base64URL)&r=viewer"
         XCTAssertNotNil(Invite(url: URL(string: base + "&c=core,sideA")!))

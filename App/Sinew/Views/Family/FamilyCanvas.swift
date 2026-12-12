@@ -76,7 +76,7 @@ struct FamilyCanvas: View {
     @State private var viewport: CGSize = .zero
     @State private var rects: [String: CGRect] = [:]
     @State private var position = ScrollPosition()
-    private var scale: CGFloat { min(max(zoom * pinch, 0.4), 1.8) }
+    private var scale: CGFloat { min(max(zoom * pinch, 0.6), 1.8) }
 
     private var builder: FamilyBuilder { FamilyBuilder(graph: graph, rootID: app.isKeeper ? rootID : nil, lines: app.lines) }
     private var focus: PersonData? { graph.people[focusID] ?? graph.people[rootID] }
@@ -89,6 +89,7 @@ struct FamilyCanvas: View {
             let layout = makeLayout(focus)
             ScrollView([.horizontal, .vertical]) {
                 tree(layout, focus: focus)
+                    .fixedSize()
                     .padding(.horizontal, 40).padding(.top, 70).padding(.bottom, 110)
                     .coordinateSpace(.named("tree"))
                     .backgroundPreferenceValue(NodeRectsKey.self) { r in
@@ -98,19 +99,19 @@ struct FamilyCanvas: View {
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
                     .scaleEffect(scale, anchor: .topLeading)
                     .frame(width: max(natural.width * scale, viewport.width),
-                           height: max(natural.height * scale, viewport.height), alignment: .top)
+                           height: max(natural.height * scale, viewport.height), alignment: .topLeading)
             }
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGSize.self) { $0.containerSize } action: { _, size in viewport = size }
             .simultaneousGesture(
                 MagnifyGesture()
                     .updating($pinch) { v, state, _ in state = v.magnification }
-                    .onEnded { v in zoom = min(max(zoom * v.magnification, 0.4), 1.8) }
+                    .onEnded { v in zoom = min(max(zoom * v.magnification, 0.6), 1.8) }
             )
             .overlay(alignment: .topLeading) { topBar }
             .overlay(alignment: .topTrailing) { zoomControls }
-            .onChange(of: focusID) { centre(animated: true) }
-            .onChange(of: rects["p:\(focusID)"] != nil) { centre(animated: false) }
+            // Centre once the new layout has placed the person (rects come from the current layout).
+            .onChange(of: rects["p:\(focusID)"]) { centre(animated: true) }
             .onChange(of: viewport) { centre(animated: false) }
         }
     }
@@ -200,7 +201,7 @@ struct FamilyCanvas: View {
         VStack(spacing: 0) {
             zoomButton("plus.magnifyingglass", "Zoom in") { zoom = min(zoom * 1.25, 1.8) }
             Divider().frame(width: 30)
-            zoomButton("minus.magnifyingglass", "Zoom out") { zoom = max(zoom / 1.25, 0.4) }
+            zoomButton("minus.magnifyingglass", "Zoom out") { zoom = max(zoom / 1.25, 0.6) }
             Divider().frame(width: 30)
             zoomButton("scope", "Centre on \(focus?.givenName ?? "them")") { zoom = 1; centre(animated: true) }
         }
@@ -499,6 +500,7 @@ struct PersonBox: View {
             }
             if let years = years { Text(years).font(.caption2).foregroundStyle(Palette.muted) }
             if let note { Tag(text: note, kind: .plum) }
+            else if person.side.isLine { SideTag(side: person.side) } // the line in words, not only color
         }
         .frame(width: width)
         .frame(minHeight: min(width, 120))

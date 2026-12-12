@@ -37,7 +37,8 @@ final class AppState: ObservableObject {
         self.vault = vault
         AttachmentStore.shared.vault = vault
         sync = SyncEngine(store: FamilyStore(context: container.mainContext), identity: identity, vault: vault)
-        FamilyStore(context: container.mainContext).ensureLines()
+        // A family from before family lines already confirmed its recovery code during the old first launch.
+        if FamilyStore(context: container.mainContext).ensureLines() { recoveryCodeSaved = true }
         lines = FamilyStore(context: container.mainContext).lines()
         saveObserver = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadLines() }
@@ -134,8 +135,17 @@ final class AppState: ObservableObject {
     }
 
     /// Saves several records in order (people before the links between them). Stops at the first failure.
+    /// One confirmation and one haptic at the end, not one per record.
     func commitAll(_ payloads: [RecordPayload], note: String = "") async -> Bool {
-        for p in payloads { guard await commit(p, note: note) else { return false } }
+        for p in payloads { guard await commit(p, note: note, quiet: true) else { return false } }
+        guard !payloads.isEmpty else { return true }
+        if role == .keeper {
+            let people = payloads.filter { if case .person = $0 { return true } else { return false } }.count
+            banner = people > 0 ? "\(people) \(people == 1 ? "person" : "people") saved." : "Saved."
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        } else if role == .contributor {
+            banner = "Sent to the keeper for approval."
+        }
         return true
     }
 
@@ -143,17 +153,19 @@ final class AppState: ObservableObject {
 
     /// The one way screens save a change. The keeper's edits are stored and published; a contributor's become a
     /// suggestion for the keeper; viewers can't edit.
-    func commit(_ payload: RecordPayload, note: String = "") async -> Bool {
+    func commit(_ payload: RecordPayload, note: String = "", quiet: Bool = false) async -> Bool {
         switch role {
         case .keeper:
             store.apply(payload)
             schedulePublish()
-            if let message = Self.confirmation(for: payload) { banner = message }
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            if !quiet {
+                if let message = Self.confirmation(for: payload) { banner = message }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
             return true
         case .contributor:
             await sync.suggest(payload, note: note)
-            if sync.lastError == nil { banner = "Sent to the keeper for approval." }
+            if sync.lastError == nil && !quiet { banner = "Sent to the keeper for approval." }
             return sync.lastError == nil
         case .viewer:
             return false
@@ -218,6 +230,8 @@ final class AppState: ObservableObject {
         vault = nil
         AttachmentStore.shared.vault = nil
         sync.vault = nil
+        recoveryCodeSaved = false
+        UserDefaults.standard.removeObject(forKey: "retiredLines")
         objectWillChange.send()
     }
 }

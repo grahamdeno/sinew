@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var familyName = ""
     @State private var exportURL: URL?
     @State private var confirmExport = false
+    @State private var savingCode = false
     @State private var confirmErase = false
     @State private var loaded = false
 
@@ -39,7 +40,10 @@ struct SettingsView: View {
                         RecoveryCodeView(code: app.vault?.recoveryCode ?? "") { app.recoveryCodeSaved = true }
                     }
                 }
-                Button("Save an encrypted backup") { confirmExport = true }
+                Button("Save an encrypted backup") {
+                    // The backup opens only with the recovery code, so it is saved first.
+                    if app.isKeeper && !app.recoveryCodeSaved { savingCode = true } else { confirmExport = true }
+                }
             } header: { Text("Keep it safe") } footer: {
                 Text("The backup opens only with your recovery code. Keep a copy somewhere other than this iPhone, such as Files or a USB drive.")
             }
@@ -60,6 +64,14 @@ struct SettingsView: View {
             loaded = true
             let s = app.settingsData
             familyName = s.familyName
+        }
+        .sheet(isPresented: $savingCode) {
+            NavigationStack {
+                RecoveryCodeView(code: app.vault?.recoveryCode ?? "") {
+                    app.recoveryCodeSaved = true; savingCode = false; confirmExport = true
+                }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { savingCode = false } } }
+            }
         }
         .alert("Save an encrypted backup?", isPresented: $confirmExport) {
             Button("Save") { makeBackup() }

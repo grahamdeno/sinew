@@ -27,18 +27,23 @@ struct FamilyStore {
 
     /// Moves a family made before protocol 1.2 onto line records: the two sides become the lines `sideA` and `sideB`
     /// with their old names, and any person on a line with no record gets a plain "Family line". Safe to run often.
-    func ensureLines() {
-        guard let s = settings() else { return }
+    /// Returns true when an existing family was moved onto lines for the first time.
+    @discardableResult
+    func ensureLines() -> Bool {
+        guard let s = settings() else { return false }
+        let retired = Set(UserDefaults.standard.stringArray(forKey: "retiredLines") ?? [])
         var known = Set(lines().map(\.id))
         func add(_ d: LineData) { context.insert(FamilyLine(d.cleaned)); known.insert(d.id) }
-        if known.isEmpty {
+        let migrating = known.isEmpty && retired.isEmpty
+        if migrating {
             add(LineData(id: .sideA, name: s.sideAName.isEmpty ? "Mom's side" : s.sideAName, colorIndex: 0, sortIndex: 0))
             add(LineData(id: .sideB, name: s.sideBName.isEmpty ? "Dad's side" : s.sideBName, colorIndex: 1, sortIndex: 1))
         }
-        for p in people() where p.side.isLine && !known.contains(p.side) {
+        for p in people() where p.side.isLine && !known.contains(p.side) && !retired.contains(p.side.rawValue) {
             add(LineData(id: p.side, name: "Family line", colorIndex: known.count, sortIndex: known.count))
         }
         try? context.save()
+        return migrating
     }
 
     func link() -> FamilyLink? { try? context.fetch(FetchDescriptor<FamilyLink>()).first }
@@ -156,6 +161,10 @@ struct FamilyStore {
         guard side.isLine, !people().contains(where: { $0.side == side }), let l = line(side) else { return false }
         context.delete(l)
         try? context.save()
+        // Remembered so the line never comes back; the manifest's `retired` list takes it when sharing arrives.
+        var retired = UserDefaults.standard.stringArray(forKey: "retiredLines") ?? []
+        retired.append(side.rawValue)
+        UserDefaults.standard.set(retired, forKey: "retiredLines")
         return true
     }
 
