@@ -189,4 +189,14 @@ final class FamilyBuilderPrivacyTests: XCTestCase {
         XCTAssertEqual(rels.filter { $0.kind == .spouse }.count, 1)
         XCTAssertEqual(rels.filter { $0.kind == .parent && $0.toID == me.id }.count, 2)
     }
+
+    func testKeepersParentBoxesAvoidThePartnersSide() {
+        let inLaw = PersonData(givenName: "Joan", side: .sideB)
+        let rels = [RelationshipData(fromID: me.id, toID: wife.id, kind: .spouse),
+                    RelationshipData(fromID: inLaw.id, toID: wife.id, kind: .parent)]
+        let b = FamilyBuilder(graph: FamilyGraph(people: [me, wife, inLaw], relationships: rels), rootID: me.id)
+        XCTAssertEqual(b.rootParentPlacements(), [FamilyBuilder.Placement(side: .sideA), FamilyBuilder.Placement(side: .sideA)])
+        let clean = FamilyBuilder(graph: FamilyGraph(people: [me], relationships: []), rootID: me.id)
+        XCTAssertEqual(clean.rootParentPlacements().map(\.side), [.sideA, .sideB])
+    }
 }

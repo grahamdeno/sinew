@@ -111,7 +111,12 @@ struct QuickAddSheet: View {
                 if relation == .parent {
                     // The second parent of the keeper usually belongs on the other side.
                     var o = builder.defaultOptions(for: relation, of: anchor)
-                    if o.side == .sideA, graph.parents(of: anchor.id).isEmpty, anchor.id == app.keeperPersonID { o.side = .sideB }
+                    if graph.parents(of: anchor.id).isEmpty, anchor.id == app.keeperPersonID, app.isKeeper {
+                        // The other of the keeper's two parent placements, never the partner's family side.
+                        let first = FamilyBuilder.Placement(side: options!.side, isPrivate: options!.isPrivate)
+                        let other = builder.rootParentPlacements().first { $0 != first } ?? first
+                        o.side = other.side; o.isPrivate = other.isPrivate
+                    }
                     secondParent = o
                 }
             }

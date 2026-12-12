@@ -21,11 +21,17 @@ struct FamilyCanvas: View {
     @Binding var focusID: UUID
     let onAdd: (TreeSlot) -> Void
     let onOpen: (UUID) -> Void
+    /// Opens the editor for a placeholder ("Unknown parent") so its real name can be filled in.
+    let onName: (PersonData) -> Void
+    @ScaledMetric(relativeTo: .body) private var wide: CGFloat = 108
+    @ScaledMetric(relativeTo: .body) private var narrow: CGFloat = 92
 
     private var builder: FamilyBuilder { FamilyBuilder(graph: graph, rootID: app.isKeeper ? rootID : nil) }
     private var focus: PersonData? { graph.people[focusID] ?? graph.people[rootID] }
     private func person(_ id: UUID) -> PersonData? { graph.people[id] }
-    private var isRootFocus: Bool { focusID == rootID }
+    private var isRootFocus: Bool { (focus?.id ?? rootID) == rootID }
+    /// "You" wording only for the keeper, whose own person is the centre.
+    private var you: Bool { isRootFocus && app.isKeeper }
 
     var body: some View {
         if let focus {
@@ -53,7 +59,7 @@ struct FamilyCanvas: View {
     @ViewBuilder private func grandparents(of focus: PersonData) -> some View {
         let parentIDs = sortedParents(of: focus.id)
         if !parentIDs.isEmpty {
-            RowLabel(text: isRootFocus ? "Grandparents" : "\(focus.givenName)'s grandparents")
+            RowLabel(text: you ? "Grandparents" : "\(focus.givenName)'s grandparents")
             ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
                 ForEach(parentIDs, id: \.self) { pid in
@@ -67,13 +73,12 @@ struct FamilyCanvas: View {
             }
             .padding(.horizontal, 2)
             }
-            .defaultScrollAnchor(.center)
             Connector()
         }
     }
 
     @ViewBuilder private func parents(of focus: PersonData) -> some View {
-        RowLabel(text: isRootFocus ? "Your parents" : "\(focus.givenName)'s parents")
+        RowLabel(text: you ? "Your parents" : "\(focus.givenName)'s parents")
         HStack(spacing: 10) { parentBoxes(of: focus, compact: false) }
         Connector()
     }
@@ -81,11 +86,19 @@ struct FamilyCanvas: View {
     /// Recorded parents, then empty boxes up to two. For the keeper, each empty box names its family line.
     @ViewBuilder private func parentBoxes(of child: PersonData, compact: Bool) -> some View {
         let ids = sortedParents(of: child.id)
-        ForEach(ids, id: \.self) { id in if let p = person(id) { PersonBox(person: p, compact: compact) { tapped(id) } } }
+        ForEach(ids, id: \.self) { id in
+            if let p = person(id) {
+                if p.givenName == FamilyBuilder.unknownParentName && app.canEdit {
+                    EmptyBox(title: "Add parent's name", detail: "", compact: compact, width: compact ? narrow : wide) { onName(p) }
+                } else {
+                    PersonBox(person: p, compact: compact, width: compact ? narrow : wide) { tapped(id) }
+                }
+            }
+        }
         if app.canEdit && ids.count < 2 {
             ForEach(0..<(2 - ids.count), id: \.self) { i in
                 let slot = parentSlot(for: child, index: i, existing: ids)
-                EmptyBox(title: slot.title, detail: slot.detail, compact: compact) { onAdd(slot) }
+                EmptyBox(title: slot.title, detail: slot.detail, compact: compact, width: compact ? narrow : wide) { onAdd(slot) }
             }
         }
     }
@@ -93,7 +106,7 @@ struct FamilyCanvas: View {
     @ViewBuilder private func centre(_ focus: PersonData) -> some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(spacing: 6) {
-                PersonBox(person: focus, isFocus: true, label: isRootFocus ? "You" : nil) { onOpen(focus.id) }
+                PersonBox(person: focus, isFocus: true, label: you ? "You" : nil, width: wide, action: nil)
                 Button { onOpen(focus.id) } label: {
                     Text("Open profile").font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberry)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -104,9 +117,9 @@ struct FamilyCanvas: View {
             if !partners.isEmpty || app.canEdit {
                 Image(systemName: "heart.fill").font(.caption).foregroundStyle(Palette.orchidMist).accessibilityHidden(true)
             }
-            ForEach(partners, id: \.self) { id in if let p = person(id) { PersonBox(person: p) { tapped(id) } } }
+            ForEach(partners, id: \.self) { id in if let p = person(id) { PersonBox(person: p, width: wide) { tapped(id) } } }
             if app.canEdit && partners.isEmpty {
-                EmptyBox(title: "Add partner", detail: "Spouse or partner") {
+                EmptyBox(title: "Add partner", detail: "Spouse or partner", width: wide) {
                     onAdd(slot(.partner, of: focus, title: "Add partner", detail: ""))
                 }
             }
@@ -116,12 +129,12 @@ struct FamilyCanvas: View {
     @ViewBuilder private func siblings(of focus: PersonData) -> some View {
         let ids = graph.siblings(of: focus.id).sorted { (person($0)?.birthYear ?? 9999) < (person($1)?.birthYear ?? 9999) }
         if !ids.isEmpty || app.canEdit {
-            RowLabel(text: isRootFocus ? "Your brothers and sisters" : "\(focus.givenName)'s brothers and sisters")
+            RowLabel(text: you ? "Your brothers and sisters" : "\(focus.givenName)'s brothers and sisters")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(ids, id: \.self) { id in if let p = person(id) { PersonBox(person: p, compact: true) { tapped(id) } } }
+                    ForEach(ids, id: \.self) { id in if let p = person(id) { PersonBox(person: p, compact: true, width: narrow) { tapped(id) } } }
                     if app.canEdit {
-                        EmptyBox(title: "Add brother or sister", detail: "", compact: true) {
+                        EmptyBox(title: "Add brother or sister", detail: "", compact: true, width: narrow) {
                             onAdd(slot(.sibling, of: focus, title: "Add brother or sister", detail: ""))
                         }
                     }
@@ -135,12 +148,12 @@ struct FamilyCanvas: View {
         let ids = graph.children(of: focus.id).sorted { (person($0)?.birthYear ?? 9999) < (person($1)?.birthYear ?? 9999) }
         if !ids.isEmpty || app.canEdit {
             Connector()
-            RowLabel(text: isRootFocus ? "Your children" : "\(focus.givenName)'s children")
+            RowLabel(text: you ? "Your children" : "\(focus.givenName)'s children")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(ids, id: \.self) { id in if let p = person(id) { PersonBox(person: p, compact: true) { tapped(id) } } }
+                    ForEach(ids, id: \.self) { id in if let p = person(id) { PersonBox(person: p, compact: true, width: narrow) { tapped(id) } } }
                     if app.canEdit {
-                        EmptyBox(title: "Add child", detail: "", compact: true) {
+                        EmptyBox(title: "Add child", detail: "", compact: true, width: narrow) {
                             onAdd(slot(.child, of: focus, title: "Add child", detail: ""))
                         }
                     }
@@ -168,7 +181,10 @@ struct FamilyCanvas: View {
     private func parentSlot(for child: PersonData, index: Int, existing: [UUID]) -> TreeSlot {
         var o = builder.defaultOptions(for: .parent, of: child)
         let isKeeperChild = child.id == rootID && app.isKeeper
-        if isKeeperChild && existing.isEmpty { o.side = index == 0 ? .sideA : .sideB; o.isPrivate = false }
+        if isKeeperChild && existing.isEmpty {
+            let p = builder.rootParentPlacements()[index]
+            o.side = p.side; o.isPrivate = p.isPrivate
+        }
         let detail: String
         if o.isPrivate { detail = "Only you see them" }
         else {
@@ -206,31 +222,40 @@ struct PersonBox: View {
     var compact = false
     var isFocus = false
     var label: String?
-    let action: () -> Void
+    var width: CGFloat = 108
+    var action: (() -> Void)?
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                InitialBadge(person: person, size: compact ? 32 : 40)
-                Text(label ?? person.givenName)
-                    .font(Typeface.serif(compact ? 15 : 17, relativeTo: .headline)).foregroundStyle(Palette.ink)
-                    .lineLimit(2).multilineTextAlignment(.center)
-                if !person.familyName.isEmpty && label == nil {
-                    Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(1)
-                }
-                if let years = years { Text(years).font(.caption2).foregroundStyle(Palette.muted) }
-            }
-            .frame(width: compact ? 92 : 108)
-            .frame(minHeight: compact ? 92 : 108)
-            .padding(6)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(isFocus ? Palette.antiqueGold : Palette.divider, lineWidth: isFocus ? 2.5 : 1))
-            .contentShape(Rectangle())
+        if let action {
+            Button(action: action) { card }
+                .buttonStyle(.plain)
+                .accessibilityLabel(accessibilityText)
+                .accessibilityHint("Shows the tree around them")
+        } else {
+            card
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityText)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityText)
-        .accessibilityHint(isFocus ? "Opens profile" : "Shows the tree around them")
+    }
+
+    private var card: some View {
+        VStack(spacing: 4) {
+            InitialBadge(person: person, size: compact ? 32 : 40)
+            Text(label ?? person.givenName)
+                .font(Typeface.serif(compact ? 15 : 17, relativeTo: .headline)).foregroundStyle(Palette.ink)
+                .lineLimit(2).multilineTextAlignment(.center)
+            if !person.familyName.isEmpty && label == nil {
+                Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(1)
+            }
+            if let years = years { Text(years).font(.caption2).foregroundStyle(Palette.muted) }
+        }
+        .frame(width: width)
+        .frame(minHeight: min(width, 120))
+        .padding(6)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .stroke(isFocus ? Palette.antiqueGold : Palette.divider, lineWidth: isFocus ? 2.5 : 1))
+        .contentShape(Rectangle())
     }
 
     private var years: String? {
@@ -253,6 +278,7 @@ struct EmptyBox: View {
     let title: String
     let detail: String
     var compact = false
+    var width: CGFloat = 108
     let action: () -> Void
 
     var body: some View {
@@ -263,8 +289,8 @@ struct EmptyBox: View {
                     .multilineTextAlignment(.center).lineLimit(3)
                 if !detail.isEmpty { Text(detail).font(.caption2).foregroundStyle(Palette.muted).multilineTextAlignment(.center) }
             }
-            .frame(width: compact ? 92 : 108)
-            .frame(minHeight: compact ? 92 : 108)
+            .frame(width: width)
+            .frame(minHeight: min(width, 120))
             .padding(6)
             .background(Palette.plumTint.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)

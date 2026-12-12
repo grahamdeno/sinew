@@ -30,8 +30,10 @@ struct RootView: View {
                         .padding(.bottom, 64)
                 }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .task {
+                    .task(id: banner) {
+                        AccessibilityNotification.Announcement(banner).post()
                         try? await Task.sleep(for: .seconds(3))
+                        guard !Task.isCancelled else { return }
                         withAnimation { app.banner = nil }
                     }
             }

@@ -122,6 +122,18 @@ struct FamilyBuilder {
         return candidate
     }
 
+    /// Where the keeper's two parents go when neither is recorded yet: the two sides, skipping any side that
+    /// already holds the partner's family; keeper-only when neither side is safe.
+    func rootParentPlacements() -> [Placement] {
+        let taken = partnersFamilySides()
+        let free = [Side.sideA, .sideB].filter { !taken.contains($0) }
+        switch free.count {
+        case 2: return [Placement(side: .sideA), Placement(side: .sideB)]
+        case 1: return [Placement(side: free[0]), Placement(side: free[0])]
+        default: return [Placement(side: .sideA, isPrivate: true), Placement(side: .sideB, isPrivate: true)]
+        }
+    }
+
     /// Sides already used by the keeper's partner's parents.
     private func partnersFamilySides() -> Set<Side> {
         guard let rootID else { return [] }
