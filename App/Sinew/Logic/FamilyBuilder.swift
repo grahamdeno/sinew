@@ -49,6 +49,8 @@ struct AddOptions: Equatable {
     var stepParentOfChildren = true
     /// Adding a partner: the partnership has ended.
     var ended = false
+    /// Adding a child: the person's other current partners become the child's step-parents.
+    var stepParentsFromPartners = true
     var qualifier: RelationshipQualifier = .biological
 }
 
@@ -206,7 +208,7 @@ struct FamilyBuilder {
 
         switch relation {
         case .parent:
-            let existingParents = graph.parents(of: anchor.id)
+            let existingParents = graph.familyParents(of: anchor.id)
             // Only siblings still missing a parent; a half-sibling with two parents keeps them.
             let siblings = options.parentOfSiblings
                 ? graph.siblings(of: anchor.id).filter { graph.parents(of: $0).count < 2 } : []
@@ -247,10 +249,16 @@ struct FamilyBuilder {
             for c in added {
                 parent(anchor.id, c.id)
                 if let other = options.otherParentID, other != anchor.id { parent(other, c.id) }
+                if options.stepParentsFromPartners {
+                    for sp in graph.currentPartners(of: anchor.id) where sp != options.otherParentID {
+                        parent(sp, c.id, .step)
+                    }
+                }
             }
 
         case .sibling:
-            var parents = graph.parents(of: anchor.id)
+            // Only real parents: a step-parent is not the new sibling's parent.
+            var parents = graph.familyParents(of: anchor.id)
             if parents.isEmpty {
                 // Siblings are linked through shared parents. With none recorded, one placeholder parent
                 // holds them together until the real names are added.

@@ -273,4 +273,29 @@ final class BlendedFamilyTests: XCTestCase {
         XCTAssertTrue(back.ended)
         XCTAssertFalse(try JSONDecoder().decode(RelationshipData.self, from: Data(json.utf8)).ended)
     }
+
+    func testNewSiblingOfAStepchildGetsOnlyTheRealParents() {
+        let (people, rels) = build()
+        let id = { (n: String) in people.first { $0.givenName == n }!.id }
+        let b = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: me.id)
+        let sam = people.first { $0.givenName == "Sam" }!
+        let out = b.plan(adding: [QuickPerson(givenName: "Max")], as: .sibling, of: sam,
+                         options: b.defaultOptions(for: .sibling, of: sam))
+        var parents: Set<UUID> = []
+        for case .relationship(let r) in out where r.kind == .parent { parents.insert(r.fromID) }
+        XCTAssertEqual(parents, [me.id, id("Jen")])
+    }
+
+    func testChildWithFormerPartnerGetsCurrentPartnerAsStepParent() {
+        let (people, rels) = build()
+        let id = { (n: String) in people.first { $0.givenName == n }!.id }
+        let b = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: me.id)
+        var o = b.defaultOptions(for: .child, of: me)
+        o.otherParentID = id("Jen")
+        let out = b.plan(adding: [QuickPerson(givenName: "Late")], as: .child, of: me, options: o)
+        var links: [RelationshipData] = []
+        for case .relationship(let r) in out { links.append(r) }
+        XCTAssertTrue(links.contains { $0.fromID == id("Claire") && $0.qualifier == .step })
+        XCTAssertTrue(links.contains { $0.fromID == id("Jen") && $0.qualifier == .biological })
+    }
 }

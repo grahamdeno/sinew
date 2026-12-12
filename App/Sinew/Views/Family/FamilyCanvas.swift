@@ -90,18 +90,20 @@ struct FamilyCanvas: View {
     /// Recorded parents, then empty boxes up to two. For the keeper, each empty box names its family line.
     @ViewBuilder private func parentBoxes(of child: PersonData, compact: Bool) -> some View {
         let ids = sortedParents(of: child.id)
+        let real = graph.familyParents(of: child.id)
         ForEach(ids, id: \.self) { id in
             if let p = person(id) {
                 if p.givenName == FamilyBuilder.unknownParentName && app.canEdit {
                     EmptyBox(title: "Add parent's name", detail: "", compact: compact, width: compact ? narrow : wide) { onName(p) }
                 } else {
-                    PersonBox(person: p, compact: compact, width: compact ? narrow : wide) { tapped(id) }
+                    PersonBox(person: p, compact: compact, width: compact ? narrow : wide,
+                              note: real.contains(id) ? nil : "Step-parent") { tapped(id) }
                 }
             }
         }
-        if app.canEdit && ids.count < 2 {
-            ForEach(0..<(2 - ids.count), id: \.self) { i in
-                let slot = parentSlot(for: child, index: i, existing: ids)
+        if app.canEdit && real.count < 2 {
+            ForEach(0..<(2 - real.count), id: \.self) { i in
+                let slot = parentSlot(for: child, index: i, existing: real)
                 EmptyBox(title: slot.title, detail: slot.detail, compact: compact, width: compact ? narrow : wide) { onAdd(slot) }
             }
         }

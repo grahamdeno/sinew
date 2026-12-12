@@ -28,7 +28,7 @@ struct QuickAddSheet: View {
     private var graph: FamilyGraph { builder.graph }
     private var maxEntries: Int {
         switch relation {
-        case .parent: return max(0, 2 - graph.parents(of: anchor.id).count)
+        case .parent: return max(0, 2 - graph.familyParents(of: anchor.id).count)
         case .partner: return 1
         case .child, .sibling: return 12
         }
@@ -73,6 +73,9 @@ struct QuickAddSheet: View {
                     Picker("Other parent", selection: binding.otherParentID) {
                         ForEach(graph.partners(of: anchor.id), id: \.self) { id in
                             Text(partnerLabel(id)).tag(UUID?.some(id))
+                        }
+                        if let preset = options?.otherParentID, !graph.partners(of: anchor.id).contains(preset) {
+                            Text(name(preset) ?? "Other parent").tag(UUID?.some(preset))
                         }
                         Text("Someone else, or not recorded").tag(UUID?.none)
                     }
@@ -162,7 +165,7 @@ struct QuickAddSheet: View {
     @ViewBuilder private func linkToggles(_ o: Binding<AddOptions>) -> some View {
         switch relation {
         case .parent:
-            let existing = graph.parents(of: anchor.id)
+            let existing = graph.familyParents(of: anchor.id)
             if existing.count == 1, graph.partners(of: existing[0]).isEmpty, let name = name(existing[0]) {
                 Toggle("Partner of \(name)", isOn: o.partnerOfOtherParent).tint(Palette.mulberry)
             } else if existing.isEmpty && entries.count == 2 {
@@ -173,7 +176,10 @@ struct QuickAddSheet: View {
                 Toggle("Also parent of \(names(sibs))", isOn: o.parentOfSiblings).tint(Palette.mulberry)
             }
         case .child:
-            EmptyView()
+            let steps = graph.currentPartners(of: anchor.id).filter { $0 != o.wrappedValue.otherParentID }
+            if !steps.isEmpty {
+                Toggle("\(names(steps)) is their step-parent", isOn: o.stepParentsFromPartners).tint(Palette.mulberry)
+            }
         case .partner:
             let single = graph.children(of: anchor.id).filter { graph.familyParents(of: $0).count < 2 }
             let paired = graph.children(of: anchor.id).filter { graph.familyParents(of: $0).count >= 2 }

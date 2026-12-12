@@ -46,7 +46,8 @@ struct FamilyGraph {
     /// Siblings who share only one of two recorded parents.
     func isHalfSibling(_ a: UUID, _ b: UUID) -> Bool {
         let pa = Set(familyParents(of: a)), pb = Set(familyParents(of: b))
-        return !pa.isDisjoint(with: pb) && pa != pb && (pa.count >= 2 || pb.count >= 2)
+        // Both need two recorded parents; a missing second parent isn't evidence of a half-sibling.
+        return !pa.isDisjoint(with: pb) && pa != pb && pa.count >= 2 && pb.count >= 2
     }
 
     /// Whether a partnership between two people has ended.

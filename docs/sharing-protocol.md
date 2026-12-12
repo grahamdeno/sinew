@@ -171,3 +171,7 @@ commit-reveal safety code); one keeper plus a recovery key, no co-keepers yet; i
 12. **Before public release (not first build):** App Attest, encrypted display names for all members, links with
     commit-reveal safety codes, co-keepers, and a legal check (FTC Health Breach Notification Rule, Washington My
     Health My Data Act, GDPR).
+
+## Record format note (build 1006)
+
+- A partner relationship record may carry `ended: true` (divorced, separated or widowed). The field is optional and written only when true; absent means false. No key, envelope, signature or relay rule changes. Builds before 1006 ignore the field and drop it if they re-save that record.

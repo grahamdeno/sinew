@@ -154,7 +154,7 @@ struct FamilyInterviewView: View {
                 .sorted { ($0.side.rawValue, $0.givenName) < ($1.side.rawValue, $1.givenName) }
             return i < parents.count ? parents[i] : nil
         case .partnersParents:
-            return graph.partners(of: root.id).first.flatMap { id in people.first { $0.id == id } }
+            return (graph.currentPartners(of: root.id).first ?? graph.partners(of: root.id).first).flatMap { id in people.first { $0.id == id } }
         }
     }
 
@@ -171,7 +171,7 @@ struct FamilyInterviewView: View {
         guard let a = anchor(for: step) else { return 0 }
         switch relation(for: step) {
         case .partner: return graph.partners(of: a.id).isEmpty ? 1 : 0
-        case .parent: return max(0, 2 - graph.parents(of: a.id).count)
+        case .parent: return max(0, 2 - graph.familyParents(of: a.id).count)
         case .child, .sibling: return 12
         }
     }
@@ -193,7 +193,11 @@ struct FamilyInterviewView: View {
         case .partner: return "Current or late. Add former partners later from your profile."
         case .rootParents: return "Choose which side each one's family belongs to. You can change it later."
         case .rootSiblings: return "They're linked to your parents automatically. Add half-siblings later from their profile."
-        case .rootChildren: return "They're linked to you and your partner automatically."
+        case .rootChildren:
+            let current = graph.currentPartners(of: a.id).compactMap { id in people.first { $0.id == id }?.givenName }
+            return current.count == 1
+                ? "They're linked to you and \(current[0]). For children with someone else, use \"Add child\" on the tree."
+                : "They're linked to you. To link the other parent, use \"Add child\" on the tree."
         case .grandparents: return "Your grandparents on \(sideName(a.side))."
         case .auntsUncles: return "Your aunts and uncles on \(sideName(a.side))."
         case .partnersParents: return "Your partner's family. Choose below who can see them."
