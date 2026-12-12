@@ -585,6 +585,34 @@ final class SyncCoreTests: XCTestCase {
         XCTAssertFalse(names(daughter).contains("Stray"))
     }
 
+    func testTakenAwayLineAndRoleDontComeBackAfterAnOlderBackup() async throws {
+        let k = try await startFamily()
+        let brother = try await admit(k, scopes: [.core, .sideA], role: .contributor)
+        let b = backup(k)
+        k.local.put(.member(MemberData(memberID: brother.identity.memberID, name: "Relative", role: .viewer, scopes: [.core])))
+        try await k.keeper.sync()
+        let n = Phone(server: server, familyID: familyID, pin: k.pin)
+        restore(b, into: n)
+        try await n.keeper.reclaim(recovery: recovery)
+        try await n.keeper.sync()
+        let m = try XCTUnwrap(server.manifest?.member(brother.identity.memberID))
+        XCTAssertEqual(m.role, .viewer)
+        XCTAssertEqual(m.scopes, [.core])
+        XCTAssertEqual(n.local.localMembers().first { $0.memberID == brother.identity.memberID }?.role, .viewer)
+    }
+
+    func testRemovalBeforeTheMergeFinishesStaysRemoved() async throws {
+        let k = try await startFamily()
+        let brother = try await admit(k, scopes: [.core, .sideA])
+        let b = backup(k)
+        restore(b, into: k)
+        k.local.payloads["member-\(brother.identity.memberID)|member"] = nil
+        k.local.sharing.pendingRemovals.append(brother.identity.memberID)
+        try await k.keeper.sync()
+        XCTAssertNil(server.manifest?.member(brother.identity.memberID))
+        XCTAssertFalse(k.local.localMembers().contains { $0.memberID == brother.identity.memberID })
+    }
+
     // MARK: Inbox (CR-08, CR-20)
 
     func testInboxRefusesMemberChangesAndKeepsUnopened() async throws {

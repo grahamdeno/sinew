@@ -528,7 +528,7 @@ struct KeeperSync {
     func publish(_ manifest: Manifest, retry: Bool) async throws -> Report {
         // A write whose reply was lost last time: take the relay's revs before planning (RS-03).
         for raw in local.sharing.unconfirmedScopes {
-            if let scope = Scope(rawValue: raw), manifest.isLive(scope) { try await adoptRevs(scope) }
+            if let scope = Scope(rawValue: raw), manifest.isLive(scope) { try await adoptRevs(scope, lostReply: true) }
         }
         local.sharing.unconfirmedScopes = []
         try local.save()
@@ -574,7 +574,9 @@ struct KeeperSync {
     }
 
     /// Takes the relay's revs for a scope (routing fields only) so the next write continues the sequence.
-    func adoptRevs(_ scope: Scope) async throws {
+    /// - Parameter lostReply: the scope carries the "not confirmed" mark, so a record this phone never recorded is
+    ///   its own write whose reply was lost and may be deleted (RS-03). Otherwise it is kept as unknown (RT-03).
+    func adoptRevs(_ scope: Scope, lostReply: Bool = false) async throws {
         for (id, rev) in try await relay.revs(scope) {
             let k = SharingState.key(scope, id)
             if var p = local.sharing.published[k] {
@@ -584,9 +586,9 @@ struct KeeperSync {
                 }
                 local.sharing.published[k] = p
             } else {
-                // This phone is the only writer and a restore always merges first, so a record it never recorded is
-                // one whose reply was lost: rewritten if this phone holds it, otherwise deleted (RS-03).
-                local.sharing.published[k] = .init(rev: rev, hash: "", type: .person, epoch: 0, deleted: false)
+                // Rewritten if this phone holds it; deleted only when it is this phone's own lost write (RS-03, RT-03).
+                local.sharing.published[k] = .init(rev: rev, hash: lostReply ? "" : SharingState.Published.unknown,
+                                                   type: .person, epoch: 0, deleted: false)
             }
         }
         try local.save()
@@ -695,6 +697,8 @@ struct KeeperSync {
                     local.apply(payload)
                     result.removed += 1
                 }
+            } else if case .member(let d) = payload, local.sharing.pendingRemovals.contains(d.memberID) {
+                // The keeper removed them after the restore; the next publish deletes this record (RT-02).
             } else {
                 let existed = local.hasRecord(payload)
                 local.apply(try await core.importBlobs(payload))
@@ -707,9 +711,19 @@ struct KeeperSync {
         }
         // The members list follows the manifest, which this phone can always read (RS-02).
         let localMembers = Dictionary(local.localMembers().map { ($0.memberID, $0) }, uniquingKeysWith: { a, _ in a })
-        for m in manifest.members where m.role != .keeper && localMembers[m.memberID] == nil {
-            local.apply(.member(MemberData(memberID: m.memberID, name: "Relative (name not in this backup)", role: m.role,
-                                           scopes: m.scopes)))
+        let removing = Set(local.sharing.pendingRemovals)
+        for m in manifest.members where m.role != .keeper && !removing.contains(m.memberID) {
+            if var d = localMembers[m.memberID] {
+                // Role and lines as the manifest has them now, so nothing the keeper took away comes back (RT-01).
+                if d.role != m.role || Set(d.scopes) != Set(m.scopes) {
+                    d.role = m.role
+                    d.scopes = m.scopes
+                    local.apply(.member(d))
+                }
+            } else {
+                local.apply(.member(MemberData(memberID: m.memberID, name: "Relative (name not in this backup)", role: m.role,
+                                               scopes: m.scopes)))
+            }
         }
         let pending = Set(local.sharing.pendingMembers.map(\.memberID))
         for id in localMembers.keys where manifest.member(id) == nil && !pending.contains(id) {
