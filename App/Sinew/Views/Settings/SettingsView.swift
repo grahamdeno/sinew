@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var exportURL: URL?
     @State private var confirmExport = false
     @State private var savingCode = false
+    @State private var backupAfterCode = false
     @State private var confirmErase = false
     @State private var loaded = false
 
@@ -65,10 +66,13 @@ struct SettingsView: View {
             let s = app.settingsData
             familyName = s.familyName
         }
-        .sheet(isPresented: $savingCode) {
+        .sheet(isPresented: $savingCode, onDismiss: {
+            // Ask about the backup only once the code sheet has gone, so the question isn't lost.
+            if backupAfterCode { backupAfterCode = false; confirmExport = true }
+        }) {
             NavigationStack {
                 RecoveryCodeView(code: app.vault?.recoveryCode ?? "") {
-                    app.recoveryCodeSaved = true; savingCode = false; confirmExport = true
+                    app.recoveryCodeSaved = true; backupAfterCode = true; savingCode = false
                 }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { savingCode = false } } }
             }

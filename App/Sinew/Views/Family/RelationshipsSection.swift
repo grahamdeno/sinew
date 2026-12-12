@@ -197,7 +197,7 @@ struct LinkExistingSheet: View {
                 app.banner = "They already have different parents recorded. To make them half-siblings, add the shared parent to each of them from their profiles."
                 return
             } else {
-                app.banner = "They already share a parent, so they're linked as brother or sister."
+                app.banner = "Nothing to change: they already share a parent, so they show as brother or sister."
                 return
             }
         }

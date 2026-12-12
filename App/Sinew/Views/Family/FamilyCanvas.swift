@@ -76,6 +76,9 @@ struct FamilyCanvas: View {
     @State private var viewport: CGSize = .zero
     @State private var rects: [String: CGRect] = [:]
     @State private var position = ScrollPosition()
+    /// Set when the person in the middle changes (or on first show); the next layout of their box centres once,
+    /// so adding someone or a layout shift never pulls the view away from where it was moved.
+    @State private var pendingCentre = true
     private var scale: CGFloat { min(max(zoom * pinch, 0.6), 1.8) }
 
     private var builder: FamilyBuilder { FamilyBuilder(graph: graph, rootID: app.isKeeper ? rootID : nil, lines: app.lines) }
@@ -98,8 +101,9 @@ struct FamilyCanvas: View {
                     .onPreferenceChange(NodeRectsKey.self) { rects = $0 }
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
                     .scaleEffect(scale, anchor: .topLeading)
-                    .frame(width: max(natural.width * scale, viewport.width),
-                           height: max(natural.height * scale, viewport.height), alignment: .topLeading)
+                    .frame(width: natural.width * scale, height: natural.height * scale, alignment: .topLeading)
+                    // A tree smaller than the screen sits in the middle.
+                    .frame(minWidth: viewport.width, minHeight: viewport.height, alignment: .top)
             }
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGSize.self) { $0.containerSize } action: { _, size in viewport = size }
@@ -110,9 +114,10 @@ struct FamilyCanvas: View {
             )
             .overlay(alignment: .topLeading) { topBar }
             .overlay(alignment: .topTrailing) { zoomControls }
+            .onChange(of: focusID) { pendingCentre = true }
             // Centre once the new layout has placed the person (rects come from the current layout).
-            .onChange(of: rects["p:\(focusID)"]) { centre(animated: true) }
-            .onChange(of: viewport) { centre(animated: false) }
+            .onChange(of: rects["p:\(focusID)"]) { if pendingCentre { centre(animated: true) } }
+            .onChange(of: viewport) { if pendingCentre { centre(animated: false) } }
         }
     }
 
@@ -226,7 +231,10 @@ struct FamilyCanvas: View {
     /// Scrolls so the person in the middle is in the middle of the screen, at the current zoom.
     private func centre(animated: Bool) {
         guard let r = rects["p:\(focusID)"] ?? rects["p:\(rootID)"], viewport != .zero else { return }
-        let x = max(r.midX * scale - viewport.width / 2, 0), y = max(r.midY * scale - viewport.height / 2, 0)
+        pendingCentre = false
+        // When the scaled tree is narrower than the screen it is centred, so offset by that margin.
+        let marginX = max((viewport.width - natural.width * scale) / 2, 0)
+        let x = max(r.midX * scale + marginX - viewport.width / 2, 0), y = max(r.midY * scale - viewport.height / 2, 0)
         if animated && !reduceMotion { withAnimation { position.scrollTo(point: CGPoint(x: x, y: y)) } }
         else { position.scrollTo(point: CGPoint(x: x, y: y)) }
     }

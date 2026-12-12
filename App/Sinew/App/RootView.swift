@@ -22,27 +22,13 @@ struct RootView: View {
             }
             // Bigger segmented controls and bordered buttons everywhere, for easier tapping.
             .controlSize(.large)
-            if let banner = app.banner {
-                // Near the bottom, where the thumb and eyes already are, above the tab bar.
-                VStack {
-                    Spacer()
-                    BannerView(text: banner)
-                        .padding(.bottom, 64)
-                }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .task(id: banner) {
-                        AccessibilityNotification.Announcement(banner).post()
-                        try? await Task.sleep(for: .seconds(3))
-                        guard !Task.isCancelled else { return }
-                        withAnimation { app.banner = nil }
-                    }
-            }
             if lock.isLocked && app.isSetUp {
                 LockedView()
             }
         }
         .screenBackground()
         .task { await app.becameActive() }
+        .onAppear { BannerWindow.install(app: app) }
         .sheet(item: Binding(get: { app.isSetUp ? nil : app.pendingInvite.map(InviteBox.init) },
                              set: { if $0 == nil { app.pendingInvite = nil } })) { box in
             NavigationStack { JoinFamilyView(prefilled: box.invite) }
