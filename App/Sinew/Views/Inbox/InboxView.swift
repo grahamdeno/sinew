@@ -40,11 +40,6 @@ struct InboxView: View {
         }
         .screenBackground()
         .refreshable { await app.refreshSharing() }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape") }
-            }
-        }
     }
 }
 

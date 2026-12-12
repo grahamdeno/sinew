@@ -35,6 +35,7 @@ struct PersonView: View {
                         AddRelativesBar { addingRelative = $0 }
                     }
                     if !person.notes.isEmpty { Text(person.notes).foregroundStyle(Palette.ink).cardStyle() }
+                    RelationshipsSection(person: person.data)
                     Picker("Section", selection: $section) {
                         Text("Stories \(myStories.count)").tag(Part.stories)
                         Text("Photos \(myPhotos.count)").tag(Part.photos)

@@ -225,3 +225,30 @@ struct BannerView: View {
             .accessibilityAddTraits(.isStaticText)
     }
 }
+
+/// The same button on every tab: Settings, family sharing, Pass it down and the recovery code, one tap away.
+struct AccountButton: ViewModifier {
+    @State private var open = false
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { open = true } label: {
+                        Image(systemName: "person.crop.circle").font(.title3)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Settings, sharing and Pass it down")
+                }
+            }
+            .sheet(isPresented: $open) {
+                NavigationStack {
+                    SettingsView()
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false } } }
+                }
+            }
+    }
+}
+
+extension View {
+    func accountButton() -> some View { modifier(AccountButton()) }
+}

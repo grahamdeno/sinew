@@ -16,6 +16,7 @@ struct TreeView: View {
     @State private var openID: UUID?
     @State private var showEveryone = false
     @State private var naming: PersonData?
+    @State private var inviting = false
 
     struct QuickAddTarget: Identifiable {
         let id = UUID(); let anchor: PersonData; let relation: AddRelation; var options: AddOptions? = nil
@@ -138,6 +139,20 @@ struct TreeView: View {
         .screenBackground()
         .searchable(text: $search, prompt: "Search the family")
         .navigationTitle("Family")
+        .toolbar {
+            if app.isKeeper {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { inviting = true } label: { Label("Invite family", systemImage: "person.badge.plus") }
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+        }
+        .sheet(isPresented: $inviting) {
+            NavigationStack {
+                MembersView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inviting = false } } }
+            }
+        }
         .navigationDestination(for: UUID.self) { PersonView(personID: $0) }
         .navigationDestination(item: $openID) { PersonView(personID: $0) }
         .sheet(item: Binding(get: { naming.map(NamingBox.init) }, set: { if $0 == nil { naming = nil } })) { box in
@@ -149,7 +164,10 @@ struct TreeView: View {
             NavigationStack { QuickAddSheet(anchor: t.anchor, relation: t.relation, preset: t.options) }
                 .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $app.showInterview) { NavigationStack { FamilyInterviewView() } }
+        .sheet(isPresented: $app.showInterview, onDismiss: {
+            // After the first relatives are in, ask for the recovery code once.
+            if app.isKeeper && !app.recoveryCodeSaved { app.showRecoveryCode = true }
+        }) { NavigationStack { FamilyInterviewView() } }
         .refreshable { await app.refreshSharing() }
     }
 

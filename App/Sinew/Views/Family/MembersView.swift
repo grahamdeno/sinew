@@ -7,6 +7,7 @@ struct MembersView: View {
     @EnvironmentObject private var sync: SyncEngine
     @Query(sort: \MemberProfile.joinedAt) private var members: [MemberProfile]
     @State private var inviting = false
+    @State private var savingCode = false
     @State private var removing: MemberProfile?
 
     var body: some View {
@@ -22,7 +23,10 @@ struct MembersView: View {
                 }
             } else {
                 Section {
-                    Button("Invite a relative", systemImage: "person.badge.plus") { inviting = true }
+                    Button("Invite a relative", systemImage: "person.badge.plus") {
+                        // The recovery code must be saved before anyone else depends on this record.
+                        if app.recoveryCodeSaved { inviting = true } else { savingCode = true }
+                    }
                     Button(sync.isSyncing ? "Sharing…" : "Share latest changes now", systemImage: "arrow.triangle.2.circlepath") {
                         Task { await sync.publishNow() }
                     }
@@ -54,6 +58,11 @@ struct MembersView: View {
         .screenBackground()
         .navigationTitle("Family sharing")
         .sheet(isPresented: $inviting) { NavigationStack { InviteView() } }
+        .sheet(isPresented: $savingCode) {
+            NavigationStack {
+                RecoveryCodeView(code: app.vault?.recoveryCode ?? "") { app.recoveryCodeSaved = true; savingCode = false }
+            }
+        }
         .confirmationDialog("Remove \(removing?.name ?? "this relative")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let m = removing { Task { await sync.remove(memberID: m.memberID) } } }

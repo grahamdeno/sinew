@@ -63,17 +63,26 @@ struct MainTabs: View {
 
     var body: some View {
         TabView {
-            NavigationStack { TreeView() }
+            NavigationStack { TreeView().accountButton() }
                 .tabItem { Label("Family", systemImage: "tree") }
-            NavigationStack { MemoriesView() }
+            NavigationStack { MemoriesView().accountButton() }
                 .tabItem { Label("Memories", systemImage: "book.closed") }
-            NavigationStack { VaultView() }
+            NavigationStack { VaultView().accountButton() }
                 .tabItem { Label("Vault", systemImage: "lock.doc") }
-            NavigationStack { HealthView() }
+            NavigationStack { HealthView().accountButton() }
                 .tabItem { Label("Health", systemImage: "heart.text.square") }
-            NavigationStack { InboxView() }
+            NavigationStack { InboxView().accountButton() }
                 .tabItem { Label("Inbox", systemImage: "tray") }
                 .badge(app.isKeeper ? waiting : 0)
+        }
+        .sheet(isPresented: $app.showRecoveryCode) {
+            NavigationStack {
+                RecoveryCodeView(code: app.vault?.recoveryCode ?? "") {
+                    app.recoveryCodeSaved = true
+                    app.showRecoveryCode = false
+                }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { app.showRecoveryCode = false } } }
+            }
         }
     }
 }

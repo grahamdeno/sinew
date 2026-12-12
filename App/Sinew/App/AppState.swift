@@ -1,3 +1,4 @@
+import UIKit
 import SwiftData
 import SwiftUI
 
@@ -99,6 +100,14 @@ final class AppState: ObservableObject {
     /// Opens the guided family interview; set once a new family is started.
     @Published var showInterview = false
 
+    /// Opens the recovery code screen (after the first relatives are added, from Settings, or before inviting).
+    @Published var showRecoveryCode = false
+
+    /// Whether the keeper has confirmed saving the recovery code. Kept on this iPhone only.
+    @Published var recoveryCodeSaved: Bool = UserDefaults.standard.bool(forKey: "recoveryCodeSaved") {
+        didSet { UserDefaults.standard.set(recoveryCodeSaved, forKey: "recoveryCodeSaved") }
+    }
+
     /// Saves several records in order (people before the links between them). Stops at the first failure.
     func commitAll(_ payloads: [RecordPayload], note: String = "") async -> Bool {
         for p in payloads { guard await commit(p, note: note) else { return false } }
@@ -114,6 +123,8 @@ final class AppState: ObservableObject {
         case .keeper:
             store.apply(payload)
             schedulePublish()
+            if let message = Self.confirmation(for: payload) { banner = message }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             return true
         case .contributor:
             await sync.suggest(payload, note: note)
@@ -121,6 +132,22 @@ final class AppState: ObservableObject {
             return sync.lastError == nil
         case .viewer:
             return false
+        }
+    }
+
+    /// The short note shown at the bottom after a save. Callers that know more (such as "added and linked") set
+    /// their own banner afterwards, which replaces this one.
+    static func confirmation(for payload: RecordPayload) -> String? {
+        switch payload {
+        case .person(let p): return "\(p.givenName) saved."
+        case .relationship: return "Link saved."
+        case .condition: return "Health entry saved."
+        case .story: return "Story saved."
+        case .photo: return "Photo saved."
+        case .document: return "Document saved."
+        case .settings: return "Saved."
+        case .member: return nil
+        case .deletion: return "Removed."
         }
     }
 

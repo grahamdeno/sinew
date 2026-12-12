@@ -37,6 +37,11 @@ struct SettingsView: View {
             } footer: { Text("Sinew locks whenever you leave it.") }
             Section {
                 NavigationLink("Pass it down") { PassDownView() }
+                if app.isKeeper {
+                    NavigationLink(app.recoveryCodeSaved ? "Show recovery code" : "Save your recovery code") {
+                        RecoveryCodeView(code: app.vault?.recoveryCode ?? "") { app.recoveryCodeSaved = true }
+                    }
+                }
                 Button("Save an encrypted backup") { confirmExport = true }
             } header: { Text("Keep it safe") } footer: {
                 Text("The backup opens only with your recovery code. Keep a copy somewhere other than this iPhone, such as Files or a USB drive.")
