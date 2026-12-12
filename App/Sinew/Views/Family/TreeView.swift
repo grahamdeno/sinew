@@ -91,9 +91,11 @@ struct TreeView: View {
                         }
                         .cardStyle()
                     }
+                    if app.isKeeper {
                     Button { app.showInterview = true } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "questionmark.bubble.fill").font(.title2).foregroundStyle(Palette.antiqueGold)
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading) {
                                 Text("Build your tree by answering questions").font(.headline).foregroundStyle(Palette.ink)
                                 Text("Parents, brothers and sisters, children, grandparents. A few minutes.")
@@ -104,9 +106,11 @@ struct TreeView: View {
                         .cardStyle()
                     }
                     .buttonStyle(.plain)
-                    Button("Add someone not connected yet") { adding = true }
-                        .font(.subheadline).foregroundStyle(Palette.mulberry)
-                        .frame(minHeight: 44)
+                    }
+                    Button { adding = true } label: {
+                        Text("Add someone not connected yet").font(.subheadline).foregroundStyle(Palette.mulberry)
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
                 }
             }
             .padding(20)

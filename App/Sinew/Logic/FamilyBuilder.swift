@@ -35,6 +35,8 @@ struct QuickPerson: Equatable {
 /// Extra links made in the same step, so nobody has to connect people afterwards.
 struct AddOptions: Equatable {
     var side: Side
+    /// Keeper only, shared with no one.
+    var isPrivate = false
     /// Adding a second parent: record them as the partner of the parent already there.
     var partnerOfOtherParent = true
     /// Adding a parent: also a parent of the person's recorded siblings.
@@ -57,19 +59,43 @@ struct FamilyBuilder {
 
     // MARK: Family line
 
-    /// The family line a new relative most likely belongs on. Shown in the form so it can be changed.
-    func suggestedSide(for relation: AddRelation, of anchor: PersonData) -> Side {
-        if anchor.side != .core { return anchor.side }
+    /// Where a new relative goes: a family line, or keeper-only when no line fits without showing one family's
+    /// people to the other (review: brothers must never see the partner's family).
+    struct Placement: Equatable {
+        var side: Side
+        var isPrivate = false
+    }
+
+    /// The most likely placement for a new relative. Shown in the form so it can be changed.
+    func suggestedPlacement(for relation: AddRelation, of anchor: PersonData) -> Placement {
+        if anchor.isPrivate { return Placement(side: anchor.side, isPrivate: true) }
+        if anchor.side != .core { return Placement(side: anchor.side) }
+        let isRoot = anchor.id == rootID
+        let isRootsPartner = rootID.map { graph.partners(of: $0).contains(anchor.id) } ?? false
+        let isRootsSibling = isSiblingOfRoot(anchor.id)
+        let isRootsChild = rootID.map { graph.children(of: $0).contains(anchor.id) } ?? false
         switch relation {
-        case .partner, .child, .sibling:
-            return .core
+        case .partner, .child:
+            // Partners and children of the keeper's immediate family are immediate family.
+            if isRoot || isRootsPartner || isRootsSibling || isRootsChild { return Placement(side: .core) }
+            return Placement(side: .core, isPrivate: true)
+        case .sibling:
+            if isRoot || isRootsSibling || isRootsChild { return Placement(side: .core) }
+            // The partner's brothers and sisters belong with the partner's parents.
+            if isRootsPartner { return partnersFamily() }
+            return Placement(side: .core, isPrivate: true)
         case .parent:
-            if anchor.id == rootID || isSiblingOfRoot(anchor.id) { return nextSideForRootParent() }
-            if let rootID, graph.partners(of: rootID).contains(anchor.id) { return sideForPartnersParents() }
-            // A parent of the keeper's child is the keeper's partner or another core parent.
-            if let rootID, graph.children(of: rootID).contains(anchor.id) { return .core }
-            return .sideA
+            if isRoot || isRootsSibling { return Placement(side: nextSideForRootParent()) }
+            if isRootsPartner { return partnersFamily() }
+            // A parent of the keeper's child is the keeper's partner or another immediate-family parent.
+            if isRootsChild { return Placement(side: .core) }
+            return Placement(side: .core, isPrivate: true)
         }
+    }
+
+    /// Kept for callers that only need the line.
+    func suggestedSide(for relation: AddRelation, of anchor: PersonData) -> Side {
+        suggestedPlacement(for: relation, of: anchor).side
     }
 
     private func isSiblingOfRoot(_ id: UUID) -> Bool {
@@ -79,7 +105,8 @@ struct FamilyBuilder {
 
     private func rootParentSides() -> [Side] {
         guard let rootID else { return [] }
-        return graph.parents(of: rootID).compactMap { graph.people[$0]?.side }.filter { $0 != .core }
+        return graph.parents(of: rootID).compactMap { graph.people[$0] }
+            .filter { !$0.isPrivate && $0.side != .core }.map(\.side)
     }
 
     /// First parent goes on the first side, the second on the other side, unless one is already used.
@@ -91,16 +118,19 @@ struct FamilyBuilder {
         return .sideA
     }
 
-    /// A partner's parents go on whichever side the keeper's own parents don't use.
-    private func sideForPartnersParents() -> Side {
+    /// The partner's family goes on whichever side the keeper's own parents don't use. When the keeper's
+    /// parents already use both sides, no side is safe, so it stays with the keeper until they choose.
+    private func partnersFamily() -> Placement {
         let used = Set(rootParentSides())
-        if used == [.sideA] { return .sideB }
-        if used == [.sideB] { return .sideA }
-        return .sideB
+        if used == [.sideA] { return Placement(side: .sideB) }
+        if used == [.sideB] { return Placement(side: .sideA) }
+        if used.isEmpty { return Placement(side: .sideB) }
+        return Placement(side: .sideB, isPrivate: true)
     }
 
     func defaultOptions(for relation: AddRelation, of anchor: PersonData) -> AddOptions {
-        AddOptions(side: suggestedSide(for: relation, of: anchor))
+        let p = suggestedPlacement(for: relation, of: anchor)
+        return AddOptions(side: p.side, isPrivate: p.isPrivate)
     }
 
     // MARK: Records
@@ -117,7 +147,7 @@ struct FamilyBuilder {
             PersonData(givenName: q.givenName.trimmingCharacters(in: .whitespacesAndNewlines),
                        familyName: q.familyName.trimmingCharacters(in: .whitespacesAndNewlines),
                        birthYear: q.birthYear, isLiving: q.isLiving, side: side,
-                       isPrivate: anchor.isPrivate)
+                       isPrivate: anchor.isPrivate || options.isPrivate)
         }
         func parent(_ from: UUID, _ to: UUID, _ q: RelationshipQualifier = options.qualifier) {
             links.append(RelationshipData(fromID: from, toID: to, kind: .parent, qualifier: q))
@@ -129,7 +159,9 @@ struct FamilyBuilder {
         switch relation {
         case .parent:
             let existingParents = graph.parents(of: anchor.id)
-            let siblings = options.parentOfSiblings ? graph.siblings(of: anchor.id) : []
+            // Only siblings still missing a parent; a half-sibling with two parents keeps them.
+            let siblings = options.parentOfSiblings
+                ? graph.siblings(of: anchor.id).filter { graph.parents(of: $0).count < 2 } : []
             let added = names.map { make($0, side: options.side) }
             newPeople += added
             for p in added {
@@ -175,7 +207,7 @@ struct FamilyBuilder {
                 let placeholder = PersonData(givenName: Self.unknownParentName, familyName: anchor.familyName,
                                              isLiving: false,
                                              notes: "Added to link brothers and sisters. Edit this when you know their name.",
-                                             side: suggestedSide(for: .parent, of: anchor), isPrivate: anchor.isPrivate)
+                                             side: options.side, isPrivate: anchor.isPrivate || options.isPrivate)
                 newPeople.append(placeholder)
                 parent(placeholder.id, anchor.id, .biological)
                 parents = [placeholder.id]
@@ -186,5 +218,30 @@ struct FamilyBuilder {
         }
 
         return newPeople.map(RecordPayload.person) + links.map(RecordPayload.relationship)
+    }
+
+    /// Adds up to two parents, each with their own placement, and records them as partners of each other (or of
+    /// the one parent already there). Used when the two parents may belong to different sides.
+    func planParents(_ rows: [(QuickPerson, AddOptions)], of anchor: PersonData) -> [RecordPayload] {
+        var people = Array(graph.people.values), rels = graph.relationships
+        var out: [RecordPayload] = [], added: [UUID] = []
+        let before = graph.parents(of: anchor.id)
+        for (q, o) in rows where !q.isEmpty {
+            var options = o
+            options.partnerOfOtherParent = false
+            let step = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: rootID)
+                .plan(adding: [q], as: .parent, of: anchor, options: options)
+            for p in step {
+                if case .person(let d) = p { people.append(d); added.append(d.id) }
+                if case .relationship(let r) = p { rels.append(r) }
+            }
+            out += step
+        }
+        let all = before + added
+        if added.count >= 1, all.count == 2, rows.first?.1.partnerOfOtherParent ?? true,
+           graph.partners(of: all[0]).isEmpty {
+            out.append(.relationship(RelationshipData(fromID: all[0], toID: all[1], kind: .spouse)))
+        }
+        return out
     }
 }

@@ -12,13 +12,15 @@ struct QuickAddSheet: View {
     let relation: AddRelation
     @State private var entries: [QuickEntry] = [QuickEntry()]
     @State private var options: AddOptions?
+    /// For two parents added together: where the second one goes.
+    @State private var secondParent: AddOptions?
     @State private var note = ""
     @State private var saving = false
     @FocusState private var focused: UUID?
 
     private var builder: FamilyBuilder {
         FamilyBuilder(graph: FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data)),
-                      rootID: app.keeperPersonID)
+                      rootID: app.isKeeper ? app.keeperPersonID : nil)
     }
     private var graph: FamilyGraph { builder.graph }
     private var maxEntries: Int {
@@ -36,16 +38,15 @@ struct QuickAddSheet: View {
                 ForEach($entries) { $entry in
                     VStack(alignment: .leading, spacing: 8) {
                         TextField("First name", text: $entry.givenName)
-                            .textContentType(.givenName)
                             .font(.headline)
                             .focused($focused, equals: entry.id)
                             .submitLabel(.next)
                             .onSubmit { addRowIfNeeded(after: entry.id) }
                         HStack {
-                            TextField("Last name", text: $entry.familyName).textContentType(.familyName)
+                            TextField("Last name", text: $entry.familyName)
                             TextField("Born", text: $entry.birthYear)
                                 .keyboardType(.numberPad)
-                                .frame(width: 64)
+                                .frame(minWidth: 64, maxWidth: 110)
                                 .accessibilityLabel("Birth year")
                         }
                         Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
@@ -66,10 +67,10 @@ struct QuickAddSheet: View {
 
             if let binding = optionsBinding {
                 Section {
-                    Picker("Family line", selection: binding.side) {
-                        Text("Immediate family").tag(Side.core)
-                        Text(app.settingsData.sideAName).tag(Side.sideA)
-                        Text(app.settingsData.sideBName).tag(Side.sideB)
+                    PlacementPicker(title: twoParents ? "First parent's family line" : "Family line", options: binding,
+                                    allowPrivate: app.isKeeper)
+                    if twoParents, let second = secondBinding {
+                        PlacementPicker(title: "Second parent's family line", options: second, allowPrivate: app.isKeeper)
                     }
                     linkToggles(binding)
                     if relation != .partner {
@@ -77,7 +78,7 @@ struct QuickAddSheet: View {
                             ForEach(RelationshipQualifier.allCases) { Text($0.label).tag($0) }
                         }
                     }
-                } header: { Text("Filled in for you") } footer: { Text(sideFooter(binding.wrappedValue.side)) }
+                } header: { Text("Filled in for you") } footer: { Text(sideFooter(binding.wrappedValue)) }
             }
 
             if app.role == .contributor {
@@ -98,12 +99,27 @@ struct QuickAddSheet: View {
             }
         }
         .onAppear {
-            if options == nil { options = builder.defaultOptions(for: relation, of: anchor) }
+            if options == nil {
+                options = builder.defaultOptions(for: relation, of: anchor)
+                if relation == .parent {
+                    // The second parent of the keeper usually belongs on the other side.
+                    var o = builder.defaultOptions(for: relation, of: anchor)
+                    if o.side == .sideA, graph.parents(of: anchor.id).isEmpty, anchor.id == app.keeperPersonID { o.side = .sideB }
+                    secondParent = o
+                }
+            }
             if entries.count == 1, entries[0].givenName.isEmpty, entries[0].familyName.isEmpty {
                 entries[0].familyName = suggestedFamilyName
                 focused = entries[0].id
             }
         }
+    }
+
+    private var twoParents: Bool { relation == .parent && entries.count == 2 }
+
+    private var secondBinding: Binding<AddOptions>? {
+        guard secondParent != nil else { return nil }
+        return Binding(get: { secondParent! }, set: { secondParent = $0 })
     }
 
     private var optionsBinding: Binding<AddOptions>? {
@@ -154,10 +170,10 @@ struct QuickAddSheet: View {
         }
     }
 
-    private func sideFooter(_ side: Side) -> String {
-        if anchor.isPrivate { return "Linked to \(anchor.givenName) when you save. Only you can see them, like \(anchor.givenName)." }
-        return "Linked to \(anchor.givenName) when you save. " + ScopePolicy.audience(side == .core ? .core : side == .sideA ? .sideA : .sideB,
-                                                                                settings: app.settingsData) + " can see them."
+    private func sideFooter(_ o: AddOptions) -> String {
+        let who = anchor.isPrivate || o.isPrivate ? "Only you"
+            : ScopePolicy.audience(o.side == .core ? .core : o.side == .sideA ? .sideA : .sideB, settings: app.settingsData)
+        return "Linked to \(anchor.givenName) when you save. \(who) can see them."
     }
 
     private var suggestedFamilyName: String {
@@ -189,7 +205,14 @@ struct QuickAddSheet: View {
         guard let options else { return }
         saving = true
         defer { saving = false }
-        let payloads = builder.plan(adding: filled, as: relation, of: anchor, options: options)
+        let payloads: [RecordPayload]
+        if twoParents, let second = secondParent {
+            var first = options
+            first.partnerOfOtherParent = options.partnerOfOtherParent
+            payloads = builder.planParents([(entries[0].person, first), (entries[1].person, second)], of: anchor)
+        } else {
+            payloads = builder.plan(adding: filled, as: relation, of: anchor, options: options)
+        }
         if await app.commitAll(payloads, note: note) { dismiss() }
     }
 }
@@ -208,25 +231,66 @@ struct QuickEntry: Identifiable, Equatable {
     }
 }
 
-/// The four "add" buttons shown on a person's profile and in the tree.
+/// The four "add" buttons shown on a person's profile and in the tree. Two rows at large text sizes.
 struct AddRelativesBar: View {
     let onAdd: (AddRelation) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(AddRelation.allCases) { r in
-                Button { onAdd(r) } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "plus").font(.subheadline.weight(.semibold))
-                        Text(r.label).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .foregroundStyle(Palette.mulberry)
-                    .background(Palette.plumTint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Add \(r.label.lowercased())")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons }
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                GridRow { button(.parent); button(.partner) }
+                GridRow { button(.child); button(.sibling) }
             }
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        ForEach(AddRelation.allCases) { button($0) }
+    }
+
+    private func button(_ r: AddRelation) -> some View {
+        Button { onAdd(r) } label: {
+            VStack(spacing: 4) {
+                Image(systemName: "plus").font(.subheadline.weight(.semibold)).accessibilityHidden(true)
+                Text(r.label).font(.caption.weight(.semibold)).fixedSize()
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .padding(.horizontal, 6)
+            .foregroundStyle(Palette.mulberry)
+            .background(Palette.plumTint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add \(r.label.lowercased())")
+    }
+}
+
+/// Chooses a family line, or "Only me" for the keeper.
+struct PlacementPicker: View {
+    @EnvironmentObject private var app: AppState
+    let title: String
+    @Binding var options: AddOptions
+    var allowPrivate = true
+
+    enum Choice: Hashable { case core, sideA, sideB, onlyMe }
+
+    var body: some View {
+        Picker(title, selection: Binding(get: {
+            if options.isPrivate { return Choice.onlyMe }
+            switch options.side { case .core: return .core; case .sideA: return .sideA; case .sideB: return .sideB }
+        }, set: { c in
+            switch c {
+            case .onlyMe: options.isPrivate = true
+            case .core: options.isPrivate = false; options.side = .core
+            case .sideA: options.isPrivate = false; options.side = .sideA
+            case .sideB: options.isPrivate = false; options.side = .sideB
+            }
+        })) {
+            Text("Immediate family").tag(Choice.core)
+            Text(app.settingsData.sideAName).tag(Choice.sideA)
+            Text(app.settingsData.sideBName).tag(Choice.sideB)
+            if allowPrivate || options.isPrivate { Text("Only me").tag(Choice.onlyMe) }
         }
     }
 }

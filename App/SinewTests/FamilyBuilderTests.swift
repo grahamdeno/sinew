@@ -118,3 +118,75 @@ final class FamilyBuilderTests: XCTestCase {
         XCTAssertTrue(kid.isPrivate)
     }
 }
+
+/// Review findings at d7e53eb: the partner's family never lands where the keeper's brothers can see it.
+final class FamilyBuilderPrivacyTests: XCTestCase {
+    let me = PersonData(givenName: "Graham", side: .core)
+    let wife = PersonData(givenName: "Claire", side: .core)
+    let brother = PersonData(givenName: "Sam", side: .core)
+
+    func testPartnersFamilyIsPrivateWhenBothSidesAreTaken() {
+        let mom = PersonData(givenName: "Linda", side: .sideA), dad = PersonData(givenName: "Robert", side: .sideB)
+        let rels = [RelationshipData(fromID: mom.id, toID: me.id, kind: .parent),
+                    RelationshipData(fromID: dad.id, toID: me.id, kind: .parent),
+                    RelationshipData(fromID: me.id, toID: wife.id, kind: .spouse)]
+        let b = FamilyBuilder(graph: FamilyGraph(people: [me, wife, mom, dad], relationships: rels), rootID: me.id)
+        XCTAssertTrue(b.suggestedPlacement(for: .parent, of: wife).isPrivate)
+        XCTAssertTrue(b.suggestedPlacement(for: .sibling, of: wife).isPrivate)
+        let out = b.plan(adding: [QuickPerson(givenName: "Joan")], as: .parent, of: wife,
+                         options: b.defaultOptions(for: .parent, of: wife))
+        guard case .person(let joan) = out.first else { return XCTFail("no person") }
+        XCTAssertTrue(joan.isPrivate)
+        XCTAssertEqual(ScopePolicy(people: [joan]).scope(of: joan), .private)
+    }
+
+    func testPartnersSiblingsAreNeverImmediateFamily() {
+        let mom = PersonData(givenName: "Linda", side: .sideA)
+        let rels = [RelationshipData(fromID: mom.id, toID: me.id, kind: .parent),
+                    RelationshipData(fromID: me.id, toID: wife.id, kind: .spouse)]
+        let b = FamilyBuilder(graph: FamilyGraph(people: [me, wife, mom], relationships: rels), rootID: me.id)
+        let p = b.suggestedPlacement(for: .sibling, of: wife)
+        XCTAssertEqual(p, FamilyBuilder.Placement(side: .sideB))
+        // The placeholder parent that links the siblings goes on the same side.
+        let out = b.plan(adding: [QuickPerson(givenName: "Kate")], as: .sibling, of: wife,
+                         options: b.defaultOptions(for: .sibling, of: wife))
+        for case .person(let d) in out { XCTAssertEqual(d.side, .sideB) }
+    }
+
+    func testUnknownCoreRelativesDefaultToPrivate() {
+        // No keeper (a contributor's view): nothing is guessed onto a shared line.
+        let b = FamilyBuilder(graph: FamilyGraph(people: [me], relationships: []), rootID: nil)
+        XCTAssertTrue(b.suggestedPlacement(for: .parent, of: me).isPrivate)
+    }
+
+    func testNewParentSkipsHalfSiblingWhoHasTwoParents() {
+        let mom = PersonData(givenName: "Linda", side: .sideA), other = PersonData(givenName: "Paul", side: .sideA)
+        let half = PersonData(givenName: "Half", side: .core)
+        let rels = [RelationshipData(fromID: mom.id, toID: me.id, kind: .parent),
+                    RelationshipData(fromID: mom.id, toID: half.id, kind: .parent),
+                    RelationshipData(fromID: other.id, toID: half.id, kind: .parent),
+                    RelationshipData(fromID: mom.id, toID: brother.id, kind: .parent)]
+        let people = [me, mom, other, half, brother]
+        let b = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: me.id)
+        let out = b.plan(adding: [QuickPerson(givenName: "Robert")], as: .parent, of: me,
+                         options: b.defaultOptions(for: .parent, of: me))
+        var links: [RelationshipData] = []
+        for case .relationship(let r) in out { links.append(r) }
+        XCTAssertTrue(links.contains { $0.toID == brother.id })
+        XCTAssertFalse(links.contains { $0.toID == half.id })
+    }
+
+    func testPlanParentsSplitsSidesAndLinksPartners() {
+        let b = FamilyBuilder(graph: FamilyGraph(people: [me], relationships: []), rootID: me.id)
+        let out = b.planParents([(QuickPerson(givenName: "Linda"), AddOptions(side: .sideA)),
+                                 (QuickPerson(givenName: "Robert"), AddOptions(side: .sideB))], of: me)
+        var people: [PersonData] = [], rels: [RelationshipData] = []
+        for p in out {
+            if case .person(let d) = p { people.append(d) }
+            if case .relationship(let r) = p { rels.append(r) }
+        }
+        XCTAssertEqual(people.map(\.side), [.sideA, .sideB])
+        XCTAssertEqual(rels.filter { $0.kind == .spouse }.count, 1)
+        XCTAssertEqual(rels.filter { $0.kind == .parent && $0.toID == me.id }.count, 2)
+    }
+}

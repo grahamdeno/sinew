@@ -17,6 +17,8 @@ struct FamilyInterviewView: View {
     @State private var stepIndex = 0
     @State private var entries: [QuickEntry] = [QuickEntry()]
     @State private var parentSides: [Side] = [.sideA, .sideB]
+    /// Where the partner's family goes; asked on that step because no side may be safe.
+    @State private var partnersOptions = AddOptions(side: .sideB)
     @State private var addedCount = 0
     @State private var saving = false
     @FocusState private var focused: UUID?
@@ -71,7 +73,7 @@ struct FamilyInterviewView: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Step \(stepIndex + 1) of \(steps.count)").font(.caption.weight(.semibold)).foregroundStyle(Palette.goldInk)
+                    Text("Question \(stepIndex + 1)").font(.caption.weight(.semibold)).foregroundStyle(Palette.goldInk)
                     Text(question(step, anchor: anchor)).font(Typeface.serif(26, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
                     Text(hint(step, anchor: anchor)).font(.subheadline).foregroundStyle(Palette.muted)
                     let known = alreadyRecorded(step, anchor: anchor)
@@ -86,14 +88,13 @@ struct FamilyInterviewView: View {
                     let index = entries.firstIndex(where: { $0.id == entry.id }) ?? 0
                     VStack(alignment: .leading, spacing: 8) {
                         TextField(placeholder(step, index: index), text: $entry.givenName)
-                            .textContentType(.givenName)
                             .font(.headline)
                             .focused($focused, equals: entry.id)
                             .submitLabel(.next)
                             .onSubmit { addRowIfNeeded(step, after: entry.id) }
                         HStack {
-                            TextField("Last name", text: $entry.familyName).textContentType(.familyName)
-                            TextField("Born", text: $entry.birthYear).keyboardType(.numberPad).frame(width: 64)
+                            TextField("Last name", text: $entry.familyName)
+                            TextField("Born", text: $entry.birthYear).keyboardType(.numberPad).frame(minWidth: 64, maxWidth: 110)
                                 .accessibilityLabel("Birth year")
                         }
                         Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
@@ -108,6 +109,13 @@ struct FamilyInterviewView: View {
                 }
                 if entries.count < capacity(for: step) {
                     Button { addRow(step) } label: { Label("Add another", systemImage: "plus") }
+                }
+            }
+            if step == .partnersParents {
+                Section {
+                    PlacementPicker(title: "Family line", options: $partnersOptions)
+                } footer: {
+                    Text("Choose a side your own brothers and sisters aren't given, or keep them to yourself for now.")
                 }
             }
             Section {
@@ -125,7 +133,7 @@ struct FamilyInterviewView: View {
 
     private var finished: some View {
         VStack(spacing: 16) {
-            Image(systemName: "tree").font(.system(size: 44)).foregroundStyle(Palette.mulberry)
+            Image(systemName: "tree").font(.system(size: 44)).foregroundStyle(Palette.mulberry).accessibilityHidden(true)
             Text("Your tree is started").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
             Text(addedCount == 0 ? "Nothing new was added. You can run this again any time from the Family tab."
                  : "\(addedCount) \(addedCount == 1 ? "person" : "people") added and linked. To keep going, open anyone in the tree and use + Parent, + Partner, + Child or + Sibling.")
@@ -176,7 +184,7 @@ struct FamilyInterviewView: View {
         case .rootSiblings: return "Any brothers or sisters?"
         case .rootChildren: return "Any children?"
         case .grandparents: return "Who are \(a.givenName)'s parents?"
-        case .auntsUncles: return "Did \(a.givenName) have brothers or sisters?"
+        case .auntsUncles: return "Who are \(a.givenName)'s brothers and sisters?"
         case .partnersParents: return "Who are \(a.givenName)'s parents?"
         }
     }
@@ -185,11 +193,11 @@ struct FamilyInterviewView: View {
         switch step {
         case .partner: return "Current or late. Add former partners later from your profile."
         case .rootParents: return "Choose which side each one's family belongs to. You can change it later."
-        case .rootSiblings: return "Half-siblings too. They're linked to your parents automatically."
+        case .rootSiblings: return "They're linked to your parents automatically. Add half-siblings later from their profile."
         case .rootChildren: return "They're linked to you and your partner automatically."
         case .grandparents: return "Your grandparents on \(sideName(a.side))."
         case .auntsUncles: return "Your aunts and uncles on \(sideName(a.side))."
-        case .partnersParents: return "They go on \(sideName(builder.suggestedSide(for: .parent, of: a))), which your own relatives on the other side don't see."
+        case .partnersParents: return "Your partner's family. Choose below who can see them."
         }
     }
 
@@ -242,6 +250,10 @@ struct FamilyInterviewView: View {
             let used = graph.parents(of: root?.id ?? UUID()).compactMap { id in people.first { $0.id == id }?.side }
             parentSides = used.contains(.sideA) ? [.sideB, .sideB] : [.sideA, .sideB]
         }
+        if step == .partnersParents, let partner = anchor(for: step) {
+            let p = builder.suggestedPlacement(for: .parent, of: partner)
+            partnersOptions = AddOptions(side: p.side, isPrivate: p.isPrivate)
+        }
         focused = first.id
     }
 
@@ -263,43 +275,33 @@ struct FamilyInterviewView: View {
         saving = true
         defer { saving = false }
         let rel = relation(for: step)
-        var payloads: [RecordPayload] = []
-        if step == .rootParents {
-            // Each parent may go on a different side, so add them one at a time on the working copy.
-            var addedIDs: [UUID] = []
-            for (i, entry) in entries.enumerated() where !entry.person.isEmpty {
-                var o = FamilyBuilder(graph: graph, rootID: root?.id).defaultOptions(for: .parent, of: a)
-                o.side = i < parentSides.count ? parentSides[i] : o.side
-                o.partnerOfOtherParent = false
-                let part = FamilyBuilder(graph: graph, rootID: root?.id).plan(adding: [entry.person], as: .parent, of: a, options: o)
-                absorb(part)
-                payloads += part
-                for case .person(let p) in part { addedIDs.append(p.id) }
+        let payloads: [RecordPayload]
+        switch step {
+        case .rootParents:
+            // Each parent may go on a different side.
+            let rows = entries.enumerated().map { i, e -> (QuickPerson, AddOptions) in
+                var o = builder.defaultOptions(for: .parent, of: a)
+                if i < parentSides.count { o.side = parentSides[i]; o.isPrivate = false }
+                return (e.person, o)
             }
-            if addedIDs.count == 2 {
-                let link = RecordPayload.relationship(RelationshipData(fromID: addedIDs[0], toID: addedIDs[1], kind: .spouse))
-                absorb([link]); payloads.append(link)
-            } else if addedIDs.count == 1 {
-                let others = graph.parents(of: a.id).filter { $0 != addedIDs[0] }
-                if others.count == 1, graph.partners(of: others[0]).isEmpty {
-                    let link = RecordPayload.relationship(RelationshipData(fromID: others[0], toID: addedIDs[0], kind: .spouse))
-                    absorb([link]); payloads.append(link)
-                }
-            }
-        } else {
-            let o = builder.defaultOptions(for: rel, of: a)
-            payloads = builder.plan(adding: entries.map(\.person), as: rel, of: a, options: o)
-            absorb(payloads)
+            payloads = builder.planParents(rows, of: a)
+        case .partnersParents:
+            var o = builder.defaultOptions(for: .parent, of: a)
+            o.side = partnersOptions.side
+            o.isPrivate = partnersOptions.isPrivate
+            payloads = builder.plan(adding: entries.map(\.person), as: .parent, of: a, options: o)
+        default:
+            payloads = builder.plan(adding: entries.map(\.person), as: rel, of: a, options: builder.defaultOptions(for: rel, of: a))
         }
         if !payloads.isEmpty {
+            // The working copy changes only after the records are saved, so a retry asks the same question.
             guard await app.commitAll(payloads) else { return }
+            absorb(payloads)
             addedCount += payloads.filter { if case .person = $0 { return true } else { return false } }.count
         }
         // Steps are recomputed from the updated working copy; move past the one just answered.
-        let answered = step
-        if let i = steps.firstIndex(of: answered) { stepIndex = i + 1 } else {
-            stepIndex = steps.firstIndex { allSteps.firstIndex(of: $0)! > allSteps.firstIndex(of: answered)! } ?? steps.count
-        }
+        let order = { (x: Step) in allSteps.firstIndex(of: x) ?? 0 }
+        stepIndex = steps.firstIndex { order($0) > order(step) } ?? steps.count
         resetEntries()
     }
 
