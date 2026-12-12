@@ -92,11 +92,14 @@ struct PersonView: View {
     @ViewBuilder private func relations(_ p: Person) -> some View {
         let graph = FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data))
         let names: ([UUID]) -> String = { ids in ids.compactMap { id in people.first { $0.id == id }?.givenName }.joined(separator: ", ") }
-        let parents = names(graph.parents(of: p.id)), partners = names(graph.partners(of: p.id)), children = names(graph.children(of: p.id))
+        let parents = names(graph.parents(of: p.id)), children = names(graph.children(of: p.id))
+        let partners = names(graph.currentPartners(of: p.id))
+        let former = names(graph.partners(of: p.id).filter { graph.partnershipEnded(p.id, $0) })
         let siblings = names(graph.siblings(of: p.id))
         VStack(alignment: .leading, spacing: 2) {
             if !parents.isEmpty { Text("Parents: \(parents)") }
             if !partners.isEmpty { Text("Partner: \(partners)") }
+            if !former.isEmpty { Text("Former partner: \(former)") }
             if !siblings.isEmpty { Text("Siblings: \(siblings)") }
             if !children.isEmpty { Text("Children: \(children)") }
         }

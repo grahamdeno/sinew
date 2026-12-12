@@ -108,25 +108,39 @@ struct FamilyCanvas: View {
     }
 
     @ViewBuilder private func centre(_ focus: PersonData) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(spacing: 6) {
-                PersonBox(person: focus, isFocus: true, label: you ? "You" : nil, width: wide, action: nil)
-                Button { onOpen(focus.id) } label: {
-                    Text("Open profile").font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberry)
-                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        // Current partners first, then former ones.
+        let partners = graph.partners(of: focus.id).sorted { a, b in
+            let ea = graph.partnershipEnded(focus.id, a) ? 1 : 0, eb = graph.partnershipEnded(focus.id, b) ? 1 : 0
+            return (ea, person(a)?.givenName ?? "") < (eb, person(b)?.givenName ?? "")
+        }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(spacing: 6) {
+                    PersonBox(person: focus, isFocus: true, label: you ? "You" : nil, width: wide, action: nil)
+                    Button { onOpen(focus.id) } label: {
+                        Text("Open profile").font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-            }
-            let partners = graph.partners(of: focus.id)
-            if !partners.isEmpty || app.canEdit {
-                Image(systemName: "heart.fill").font(.caption).foregroundStyle(Palette.orchidMist).accessibilityHidden(true)
-            }
-            ForEach(partners, id: \.self) { id in if let p = person(id) { PersonBox(person: p, width: wide) { tapped(id) } } }
-            if app.canEdit && partners.isEmpty {
-                EmptyBox(title: "Add partner", detail: "Spouse or partner", width: wide) {
-                    onAdd(slot(.partner, of: focus, title: "Add partner", detail: ""))
+                if !partners.isEmpty || app.canEdit {
+                    Image(systemName: "heart.fill").font(.caption).foregroundStyle(Palette.orchidMist).accessibilityHidden(true)
+                }
+                ForEach(partners, id: \.self) { id in
+                    if let p = person(id) {
+                        PersonBox(person: p, width: wide,
+                                  note: graph.partnershipEnded(focus.id, id) ? "Former partner" : "Partner") { tapped(id) }
+                    }
+                }
+                if app.canEdit {
+                    EmptyBox(title: partners.isEmpty ? "Add partner" : "Add another partner",
+                             detail: partners.isEmpty ? "Spouse or partner" : "Current or former",
+                             compact: !partners.isEmpty, width: partners.isEmpty ? wide : narrow) {
+                        onAdd(slot(.partner, of: focus, title: "Add partner", detail: ""))
+                    }
                 }
             }
+            .padding(.horizontal, 2)
         }
     }
 
@@ -136,7 +150,12 @@ struct FamilyCanvas: View {
             RowLabel(text: you ? "Your brothers and sisters" : "\(focus.givenName)'s brothers and sisters")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(ids, id: \.self) { id in if let p = person(id) { PersonBox(person: p, compact: true, width: narrow) { tapped(id) } } }
+                    ForEach(ids, id: \.self) { id in
+                        if let p = person(id) {
+                            PersonBox(person: p, compact: true, width: narrow,
+                                      note: graph.isHalfSibling(focus.id, id) ? "Half-sibling" : nil) { tapped(id) }
+                        }
+                    }
                     if app.canEdit {
                         EmptyBox(title: "Add brother or sister", detail: "", compact: true, width: narrow) {
                             onAdd(slot(.sibling, of: focus, title: "Add brother or sister", detail: ""))
@@ -148,23 +167,69 @@ struct FamilyCanvas: View {
         }
     }
 
+    /// Children grouped by their other parent, so each marriage's children sit together, each group with its
+    /// own "Add child" box that already knows both parents.
     @ViewBuilder private func children(of focus: PersonData) -> some View {
-        let ids = graph.children(of: focus.id).sorted { (person($0)?.birthYear ?? 9999) < (person($1)?.birthYear ?? 9999) }
+        let ids = graph.children(of: focus.id)
+        let partners = graph.partners(of: focus.id)
+        let groups = childGroups(of: focus.id, children: ids, partners: partners)
         if !ids.isEmpty || app.canEdit {
             Connector()
-            RowLabel(text: you ? "Your children" : "\(focus.givenName)'s children")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(ids, id: \.self) { id in if let p = person(id) { PersonBox(person: p, compact: true, width: narrow) { tapped(id) } } }
-                    if app.canEdit {
-                        EmptyBox(title: "Add child", detail: "", compact: true, width: narrow) {
-                            onAdd(slot(.child, of: focus, title: "Add child", detail: ""))
+            ForEach(groups, id: \.key) { group in
+                RowLabel(text: groupTitle(focus: focus, otherParent: group.otherParent, single: groups.count == 1))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(group.children, id: \.self) { id in
+                            if let p = person(id) {
+                                PersonBox(person: p, compact: true, width: narrow,
+                                          note: isStepchild(id, of: focus.id) ? "Stepchild" : nil) { tapped(id) }
+                            }
+                        }
+                        if app.canEdit {
+                            EmptyBox(title: "Add child", detail: group.otherParent.flatMap { person($0)?.givenName }.map { "with \($0)" } ?? "",
+                                     compact: true, width: narrow) {
+                                var s = slot(.child, of: focus, title: "Add child", detail: "")
+                                s = TreeSlot(anchor: s.anchor, relation: .child,
+                                             options: { var o = s.options; o.otherParentID = group.otherParent; return o }(),
+                                             title: s.title, detail: s.detail)
+                                onAdd(s)
+                            }
                         }
                     }
+                    .padding(.horizontal, 2)
                 }
-                .padding(.horizontal, 2)
             }
         }
+    }
+
+    private func isStepchild(_ child: UUID, of parent: UUID) -> Bool {
+        graph.relationships.contains { $0.kind == .parent && $0.fromID == parent && $0.toID == child && $0.qualifier == .step }
+    }
+
+    struct ChildGroup { let key: String; let otherParent: UUID?; let children: [UUID] }
+
+    private func childGroups(of id: UUID, children: [UUID], partners: [UUID]) -> [ChildGroup] {
+        var byOther: [UUID?: [UUID]] = [:]
+        for c in children { byOther[graph.otherParent(of: c, besides: id), default: []].append(c) }
+        let sortKids: ([UUID]) -> [UUID] = { $0.sorted { (person($0)?.birthYear ?? 9999) < (person($1)?.birthYear ?? 9999) } }
+        var groups: [ChildGroup] = []
+        // One group per partner (even with no children yet, so "Add child with ..." is always there).
+        for p in partners { groups.append(ChildGroup(key: p.uuidString, otherParent: p, children: sortKids(byOther[p] ?? []))) }
+        // Children whose other parent isn't a recorded partner.
+        for (other, kids) in byOther where other.map({ !partners.contains($0) }) ?? true {
+            if let other { groups.append(ChildGroup(key: other.uuidString, otherParent: other, children: sortKids(kids))) }
+        }
+        let alone = sortKids(byOther[nil] ?? [])
+        if partners.isEmpty || !alone.isEmpty { groups.append(ChildGroup(key: "none", otherParent: nil, children: alone)) }
+        return groups
+    }
+
+    private func groupTitle(focus: PersonData, otherParent: UUID?, single: Bool) -> String {
+        let whose = you ? "Your children" : "\(focus.givenName)'s children"
+        guard let other = otherParent, let name = person(other)?.givenName else {
+            return single ? whose : "\(whose), other parent not recorded"
+        }
+        return "\(whose) with \(name)"
     }
 
     // MARK: Helpers
@@ -227,6 +292,8 @@ struct PersonBox: View {
     var isFocus = false
     var label: String?
     var width: CGFloat = 108
+    /// A short relationship word under the name, such as "Former partner" or "Half-sibling".
+    var note: String? = nil
     var action: (() -> Void)?
 
     var body: some View {
@@ -252,6 +319,7 @@ struct PersonBox: View {
                 Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(1)
             }
             if let years = years { Text(years).font(.caption2).foregroundStyle(Palette.muted) }
+            if let note { Tag(text: note, kind: .plum) }
         }
         .frame(width: width)
         .frame(minHeight: min(width, 120))
@@ -273,7 +341,7 @@ struct PersonBox: View {
     }
 
     private var accessibilityText: String {
-        [label == nil ? nil : "You,", person.givenName, person.familyName, years].compactMap { $0 }.joined(separator: " ")
+        [label == nil ? nil : "You,", person.givenName, person.familyName, years, note.map { ", \($0)" }].compactMap { $0 }.joined(separator: " ")
     }
 }
 

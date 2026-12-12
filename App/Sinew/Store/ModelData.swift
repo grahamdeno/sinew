@@ -25,15 +25,16 @@ extension Person {
 
 extension Relationship {
     var data: RelationshipData {
-        RelationshipData(id: id, fromID: fromID, toID: toID, kind: kind, qualifier: qualifier)
+        RelationshipData(id: id, fromID: fromID, toID: toID, kind: kind, qualifier: qualifier, ended: ended)
     }
 
     convenience init(_ d: RelationshipData) {
         self.init(id: d.id, from: d.fromID, to: d.toID, kind: d.kind, qualifier: d.qualifier)
+        ended = d.ended
     }
 
     func apply(_ d: RelationshipData) {
-        fromID = d.fromID; toID = d.toID; kindRaw = d.kind.rawValue; qualifierRaw = d.qualifier.rawValue
+        fromID = d.fromID; toID = d.toID; kindRaw = d.kind.rawValue; qualifierRaw = d.qualifier.rawValue; ended = d.ended
     }
 }
 

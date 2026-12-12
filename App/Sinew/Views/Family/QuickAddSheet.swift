@@ -68,6 +68,26 @@ struct QuickAddSheet: View {
                 }
             }
 
+            if relation == .child, let binding = optionsBinding, !graph.partners(of: anchor.id).isEmpty {
+                Section {
+                    Picker("Other parent", selection: binding.otherParentID) {
+                        ForEach(graph.partners(of: anchor.id), id: \.self) { id in
+                            Text(partnerLabel(id)).tag(UUID?.some(id))
+                        }
+                        Text("Someone else, or not recorded").tag(UUID?.none)
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } header: { Text("Who is the other parent?") }
+            }
+            if relation == .partner, let binding = optionsBinding {
+                Section {
+                    Toggle("Former partner", isOn: binding.ended).tint(Palette.mulberry)
+                } footer: {
+                    Text("Divorced, separated or widowed. Children are still linked to both parents.")
+                }
+            }
+
             if let binding = optionsBinding {
                 Section {
                   DisclosureGroup(isExpanded: $showOptions) {
@@ -153,14 +173,15 @@ struct QuickAddSheet: View {
                 Toggle("Also parent of \(names(sibs))", isOn: o.parentOfSiblings).tint(Palette.mulberry)
             }
         case .child:
-            let partner = graph.partners(of: anchor.id)
-            if partner.count == 1, let name = name(partner[0]) {
-                Toggle("Also \(name)'s child", isOn: o.childOfPartner).tint(Palette.mulberry)
-            }
+            EmptyView()
         case .partner:
-            let kids = graph.children(of: anchor.id).filter { graph.parents(of: $0).count == 1 }
-            if !kids.isEmpty {
-                Toggle("Step-parent of \(names(kids))", isOn: o.parentOfChildren).tint(Palette.mulberry)
+            let single = graph.children(of: anchor.id).filter { graph.familyParents(of: $0).count < 2 }
+            let paired = graph.children(of: anchor.id).filter { graph.familyParents(of: $0).count >= 2 }
+            if !single.isEmpty {
+                Toggle("Also parent of \(names(single))", isOn: o.parentOfChildren).tint(Palette.mulberry)
+            }
+            if !paired.isEmpty && !o.wrappedValue.ended {
+                Toggle("Step-parent of \(names(paired))", isOn: o.stepParentOfChildren).tint(Palette.mulberry)
             }
         case .sibling:
             if graph.parents(of: anchor.id).isEmpty {
@@ -197,6 +218,11 @@ struct QuickAddSheet: View {
     }
 
     private func name(_ id: UUID) -> String? { people.first { $0.id == id }?.givenName }
+
+    private func partnerLabel(_ id: UUID) -> String {
+        let n = name(id) ?? "Partner"
+        return graph.partnershipEnded(anchor.id, id) ? "\(n) (former partner)" : n
+    }
     private func names(_ ids: [UUID]) -> String {
         let list = ids.compactMap(name)
         return list.count <= 2 ? list.joined(separator: " and ") : "\(list[0]), \(list[1]) and \(list.count - 2) more"

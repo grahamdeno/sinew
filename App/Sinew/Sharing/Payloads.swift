@@ -25,6 +25,36 @@ struct RelationshipData: Codable, Equatable {
     var toID: UUID
     var kind: RelationshipKind
     var qualifier: RelationshipQualifier = .biological
+    /// Partners only: the partnership has ended (divorced, separated or widowed). Written only when true, so
+    /// records made before this field existed keep exactly the same bytes.
+    var ended = false
+
+    enum CodingKeys: String, CodingKey { case id, fromID, toID, kind, qualifier, ended }
+
+    init(id: UUID = UUID(), fromID: UUID, toID: UUID, kind: RelationshipKind,
+         qualifier: RelationshipQualifier = .biological, ended: Bool = false) {
+        self.id = id; self.fromID = fromID; self.toID = toID; self.kind = kind; self.qualifier = qualifier; self.ended = ended
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        fromID = try c.decode(UUID.self, forKey: .fromID)
+        toID = try c.decode(UUID.self, forKey: .toID)
+        kind = try c.decode(RelationshipKind.self, forKey: .kind)
+        qualifier = try c.decodeIfPresent(RelationshipQualifier.self, forKey: .qualifier) ?? .biological
+        ended = try c.decodeIfPresent(Bool.self, forKey: .ended) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(fromID, forKey: .fromID)
+        try c.encode(toID, forKey: .toID)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(qualifier, forKey: .qualifier)
+        if ended { try c.encode(true, forKey: .ended) }
+    }
 }
 
 struct ConditionData: Codable, Equatable {

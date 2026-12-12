@@ -94,6 +94,8 @@ final class Relationship {
     var toID: UUID
     var kindRaw: String
     var qualifierRaw: String
+    /// Partners only: the partnership has ended. Added in build 1006; existing rows read as false.
+    var ended: Bool = false
 
     init(id: UUID = UUID(), from: UUID, to: UUID, kind: RelationshipKind, qualifier: RelationshipQualifier = .biological) {
         self.id = id

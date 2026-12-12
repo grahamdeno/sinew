@@ -200,3 +200,77 @@ final class FamilyBuilderPrivacyTests: XCTestCase {
         XCTAssertEqual(clean.rootParentPlacements().map(\.side), [.sideA, .sideB])
     }
 }
+
+/// Blended families: Graham has three sons with his first wife and two daughters with his second wife, who is
+/// the sons' stepmother.
+final class BlendedFamilyTests: XCTestCase {
+    let me = PersonData(givenName: "Graham", familyName: "Harper", side: .core)
+
+    private func build() -> (people: [PersonData], rels: [RelationshipData]) {
+        var people = [me], rels: [RelationshipData] = []
+        func run(_ payloads: [RecordPayload]) {
+            for p in payloads {
+                if case .person(let d) = p { people.append(d) }
+                if case .relationship(let r) = p { rels.append(r) }
+            }
+        }
+        func b() -> FamilyBuilder { FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: me.id) }
+        var o = b().defaultOptions(for: .partner, of: me); o.ended = true
+        run(b().plan(adding: [QuickPerson(givenName: "Jen")], as: .partner, of: me, options: o))
+        let jen = people.first { $0.givenName == "Jen" }!
+        o = b().defaultOptions(for: .child, of: me)
+        XCTAssertEqual(o.otherParentID, jen.id, "with one partner, she is assumed")
+        run(b().plan(adding: ["Sam", "Will", "Theo"].map { QuickPerson(givenName: $0) }, as: .child, of: me, options: o))
+        o = b().defaultOptions(for: .partner, of: me)
+        run(b().plan(adding: [QuickPerson(givenName: "Claire")], as: .partner, of: me, options: o))
+        let claire = people.first { $0.givenName == "Claire" }!
+        o = b().defaultOptions(for: .child, of: me)
+        XCTAssertEqual(o.otherParentID, claire.id, "the one current partner is assumed, not the former one")
+        run(b().plan(adding: ["Nora", "Ruby"].map { QuickPerson(givenName: $0) }, as: .child, of: me, options: o))
+        return (people, rels)
+    }
+
+    func testEachChildHasTheirTwoParentsAndStepLinks() {
+        let (people, rels) = build()
+        let g = FamilyGraph(people: people, relationships: rels)
+        let id = { (n: String) in people.first { $0.givenName == n }!.id }
+        XCTAssertEqual(Set(g.familyParents(of: id("Sam"))), [me.id, id("Jen")])
+        XCTAssertEqual(Set(g.familyParents(of: id("Nora"))), [me.id, id("Claire")])
+        // Claire is the sons' stepmother; health patterns ignore step links.
+        XCTAssertTrue(rels.contains { $0.fromID == id("Claire") && $0.toID == id("Sam") && $0.qualifier == .step })
+        XCTAssertFalse(g.parents(of: id("Sam"), biologicalOnly: true).contains(id("Claire")))
+        // Half-siblings across the two marriages; full siblings within one.
+        XCTAssertTrue(g.siblings(of: id("Sam")).contains(id("Nora")))
+        XCTAssertTrue(g.isHalfSibling(id("Sam"), id("Nora")))
+        XCTAssertFalse(g.isHalfSibling(id("Sam"), id("Will")))
+        // Jen is a former partner, Claire current.
+        XCTAssertTrue(g.partnershipEnded(me.id, id("Jen")))
+        XCTAssertEqual(g.currentPartners(of: me.id), [id("Claire")])
+    }
+
+    func testTwoPartnersFamiliesNeverShareASideByDefault() {
+        var (people, rels) = build()
+        let id = { (n: String) in people.first { $0.givenName == n }!.id }
+        // Graham's own parents on side A.
+        let mom = PersonData(givenName: "Linda", side: .sideA)
+        people.append(mom); rels.append(RelationshipData(fromID: mom.id, toID: me.id, kind: .parent))
+        var b = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: me.id)
+        let jensParents = b.suggestedPlacement(for: .parent, of: people.first { $0.givenName == "Jen" }!)
+        XCTAssertEqual(jensParents, FamilyBuilder.Placement(side: .sideB))
+        let jenMom = PersonData(givenName: "Pat", side: .sideB)
+        people.append(jenMom); rels.append(RelationshipData(fromID: jenMom.id, toID: id("Jen"), kind: .parent))
+        b = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: me.id)
+        // Side B now holds Jen's family, so Claire's parents stay keeper-only until Graham chooses.
+        XCTAssertTrue(b.suggestedPlacement(for: .parent, of: people.first { $0.givenName == "Claire" }!).isPrivate)
+    }
+
+    func testEndedFlagKeepsOldBytes() throws {
+        let r = RelationshipData(fromID: UUID(), toID: UUID(), kind: .spouse)
+        let json = String(data: try JSONEncoder().encode(r), encoding: .utf8)!
+        XCTAssertFalse(json.contains("ended"))
+        var e = r; e.ended = true
+        let back = try JSONDecoder().decode(RelationshipData.self, from: JSONEncoder().encode(e))
+        XCTAssertTrue(back.ended)
+        XCTAssertFalse(try JSONDecoder().decode(RelationshipData.self, from: Data(json.utf8)).ended)
+    }
+}

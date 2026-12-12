@@ -25,10 +25,40 @@ struct FamilyGraph {
             .map { $0.fromID == id ? $0.toID : $0.fromID }.filter { people[$0] != nil }
     }
 
+    /// Brothers and sisters: people who share a parent who isn't a step-parent. Step-siblings are not included.
     func siblings(of id: UUID) -> [UUID] {
-        let ps = Set(parents(of: id))
+        let ps = Set(familyParents(of: id))
         guard !ps.isEmpty else { return [] }
-        return Array(Set(ps.flatMap { children(of: $0) }).subtracting([id]))
+        return Array(Set(ps.flatMap { familyChildren(of: $0) }).subtracting([id]))
+    }
+
+    /// Parents other than step-parents (biological, adoptive and foster).
+    func familyParents(of id: UUID) -> [UUID] {
+        relationships.filter { $0.kind == .parent && $0.toID == id && $0.qualifier != .step }
+            .map(\.fromID).filter { people[$0] != nil }
+    }
+
+    private func familyChildren(of id: UUID) -> [UUID] {
+        relationships.filter { $0.kind == .parent && $0.fromID == id && $0.qualifier != .step }
+            .map(\.toID).filter { people[$0] != nil }
+    }
+
+    /// Siblings who share only one of two recorded parents.
+    func isHalfSibling(_ a: UUID, _ b: UUID) -> Bool {
+        let pa = Set(familyParents(of: a)), pb = Set(familyParents(of: b))
+        return !pa.isDisjoint(with: pb) && pa != pb && (pa.count >= 2 || pb.count >= 2)
+    }
+
+    /// Whether a partnership between two people has ended.
+    func partnershipEnded(_ a: UUID, _ b: UUID) -> Bool {
+        relationships.contains { $0.kind == .spouse && $0.ended && Set([$0.fromID, $0.toID]) == Set([a, b]) }
+    }
+
+    func currentPartners(of id: UUID) -> [UUID] { partners(of: id).filter { !partnershipEnded(id, $0) } }
+
+    /// The other non-step parent of a child, besides `parent`, if recorded.
+    func otherParent(of child: UUID, besides parent: UUID) -> UUID? {
+        familyParents(of: child).first { $0 != parent }
     }
 
     /// Generation of every connected person relative to `root`: parents -1, children +1, partners the same.
