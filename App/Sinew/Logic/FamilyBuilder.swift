@@ -112,10 +112,21 @@ struct FamilyBuilder {
     /// First parent goes on the first side, the second on the other side, unless one is already used.
     private func nextSideForRootParent() -> Side {
         let used = rootParentSides()
-        if used.isEmpty { return .sideA }
-        if used.allSatisfy({ $0 == .sideA }) { return .sideB }
-        if used.allSatisfy({ $0 == .sideB }) { return .sideA }
-        return .sideA
+        let candidate: Side
+        if used.isEmpty { candidate = .sideA }
+        else if used.allSatisfy({ $0 == .sideA }) { candidate = .sideB }
+        else { candidate = .sideA }
+        // Never default onto the side already holding the partner's family.
+        if partnersFamilySides().contains(candidate), let first = used.first { return first }
+        if partnersFamilySides().contains(candidate) { return candidate == .sideA ? .sideB : .sideA }
+        return candidate
+    }
+
+    /// Sides already used by the keeper's partner's parents.
+    private func partnersFamilySides() -> Set<Side> {
+        guard let rootID else { return [] }
+        return Set(graph.partners(of: rootID).flatMap { graph.parents(of: $0) }.compactMap { graph.people[$0] }
+            .filter { !$0.isPrivate && $0.side != .core }.map(\.side))
     }
 
     /// The partner's family goes on whichever side the keeper's own parents don't use. When the keeper's
@@ -124,7 +135,7 @@ struct FamilyBuilder {
         let used = Set(rootParentSides())
         if used == [.sideA] { return Placement(side: .sideB) }
         if used == [.sideB] { return Placement(side: .sideA) }
-        if used.isEmpty { return Placement(side: .sideB) }
+        // With no parent of the keeper placed yet, no side is known to be safe.
         return Placement(side: .sideB, isPrivate: true)
     }
 

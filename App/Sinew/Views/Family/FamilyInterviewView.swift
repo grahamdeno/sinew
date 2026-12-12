@@ -73,7 +73,6 @@ struct FamilyInterviewView: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Question \(stepIndex + 1)").font(.caption.weight(.semibold)).foregroundStyle(Palette.goldInk)
                     Text(question(step, anchor: anchor)).font(Typeface.serif(26, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
                     Text(hint(step, anchor: anchor)).font(.subheadline).foregroundStyle(Palette.muted)
                     let known = alreadyRecorded(step, anchor: anchor)

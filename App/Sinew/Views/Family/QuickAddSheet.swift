@@ -136,7 +136,7 @@ struct QuickAddSheet: View {
             } else if existing.isEmpty && entries.count == 2 {
                 Toggle("They were partners", isOn: o.partnerOfOtherParent).tint(Palette.mulberry)
             }
-            let sibs = graph.siblings(of: anchor.id)
+            let sibs = graph.siblings(of: anchor.id).filter { graph.parents(of: $0).count < 2 }
             if !sibs.isEmpty {
                 Toggle("Also parent of \(names(sibs))", isOn: o.parentOfSiblings).tint(Palette.mulberry)
             }
@@ -171,7 +171,7 @@ struct QuickAddSheet: View {
     }
 
     private func sideFooter(_ o: AddOptions) -> String {
-        let who = anchor.isPrivate || o.isPrivate ? "Only you"
+        let who = anchor.isPrivate || o.isPrivate ? (app.isKeeper ? "Only you" : "Only the keeper")
             : ScopePolicy.audience(o.side == .core ? .core : o.side == .sideA ? .sideA : .sideB, settings: app.settingsData)
         return "Linked to \(anchor.givenName) when you save. \(who) can see them."
     }
@@ -209,7 +209,9 @@ struct QuickAddSheet: View {
         if twoParents, let second = secondParent {
             var first = options
             first.partnerOfOtherParent = options.partnerOfOtherParent
-            payloads = builder.planParents([(entries[0].person, first), (entries[1].person, second)], of: anchor)
+            var secondOptions = second
+            secondOptions.qualifier = options.qualifier
+            payloads = builder.planParents([(entries[0].person, first), (entries[1].person, secondOptions)], of: anchor)
         } else {
             payloads = builder.plan(adding: filled, as: relation, of: anchor, options: options)
         }
@@ -276,7 +278,7 @@ struct PlacementPicker: View {
     enum Choice: Hashable { case core, sideA, sideB, onlyMe }
 
     var body: some View {
-        Picker(title, selection: Binding(get: {
+        Picker(title, selection: Binding<Choice>(get: {
             if options.isPrivate { return Choice.onlyMe }
             switch options.side { case .core: return .core; case .sideA: return .sideA; case .sideB: return .sideB }
         }, set: { c in
