@@ -12,10 +12,11 @@ enum BannerWindow {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
         let w = PassthroughWindow(windowScene: scene)
-        let host = UIHostingController(rootView: BannerLayer().environmentObject(app))
+        let host = UIHostingController(rootView: BannerLayer().environmentObject(app).environmentObject(app.lock))
         host.view.backgroundColor = .clear
         w.rootViewController = host
         w.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
+        w.isUserInteractionEnabled = false // never takes a touch
         w.isHidden = false
         window = w
     }
@@ -30,9 +31,10 @@ private final class PassthroughWindow: UIWindow {
 
 private struct BannerLayer: View {
     @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var lock: LockManager
     var body: some View {
         ZStack {
-            if let banner = app.banner, !app.lock.isLocked {
+            if let banner = app.banner, !lock.isLocked {
                 // Near the bottom, where the thumb and eyes already are, above the tab bar.
                 VStack {
                     Spacer()

@@ -116,7 +116,7 @@ struct FamilyCanvas: View {
             .overlay(alignment: .topTrailing) { zoomControls }
             .onChange(of: focusID) { pendingCentre = true }
             // Centre once the new layout has placed the person (rects come from the current layout).
-            .onChange(of: rects["p:\(focusID)"]) { if pendingCentre { centre(animated: true) } }
+            .onChange(of: rects["centre:\(focus?.id ?? rootID)"]) { if pendingCentre { centre(animated: true) } }
             .onChange(of: viewport) { if pendingCentre { centre(animated: false) } }
         }
     }
@@ -142,6 +142,7 @@ struct FamilyCanvas: View {
                     PersonBox(person: focus, isFocus: true, label: you ? "You" : nil, width: wide,
                               portrait: portraits[focus.id], action: nil)
                         .treeNode("p:\(focus.id)")
+                        .treeNode("centre:\(focus.id)") // only the middle box, so centring waits for the new layout
                     Button { onOpen(focus.id) } label: {
                         Text("Open profile").font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberry)
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -230,7 +231,8 @@ struct FamilyCanvas: View {
 
     /// Scrolls so the person in the middle is in the middle of the screen, at the current zoom.
     private func centre(animated: Bool) {
-        guard let r = rects["p:\(focusID)"] ?? rects["p:\(rootID)"], viewport != .zero else { return }
+        // The person actually in the middle (the start person when the chosen one no longer exists).
+        guard let r = rects["centre:\(focus?.id ?? rootID)"], viewport != .zero else { return }
         pendingCentre = false
         // When the scaled tree is narrower than the screen it is centred, so offset by that margin.
         let marginX = max((viewport.width - natural.width * scale) / 2, 0)
