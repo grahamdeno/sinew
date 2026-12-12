@@ -23,8 +23,11 @@ struct FamilyCanvas: View {
     let onOpen: (UUID) -> Void
     /// Opens the editor for a placeholder ("Unknown parent") so its real name can be filled in.
     let onName: (PersonData) -> Void
-    @ScaledMetric(relativeTo: .body) private var wide: CGFloat = 108
-    @ScaledMetric(relativeTo: .body) private var narrow: CGFloat = 92
+    @ScaledMetric(relativeTo: .body) private var scaledWide: CGFloat = 108
+    @ScaledMetric(relativeTo: .body) private var scaledNarrow: CGFloat = 92
+    // Capped so two boxes and the gap still fit across a small iPhone at the largest text sizes.
+    private var wide: CGFloat { min(scaledWide, 150) }
+    private var narrow: CGFloat { min(scaledNarrow, 130) }
 
     private var builder: FamilyBuilder { FamilyBuilder(graph: graph, rootID: app.isKeeper ? rootID : nil) }
     private var focus: PersonData? { graph.people[focusID] ?? graph.people[rootID] }
@@ -38,7 +41,7 @@ struct FamilyCanvas: View {
             VStack(spacing: 6) {
                 if !isRootFocus {
                     Button { withAnimation { focusID = rootID } } label: {
-                        Label("Back to you", systemImage: "arrow.uturn.backward")
+                        Label(app.isKeeper ? "Back to you" : "Back to the start", systemImage: "arrow.uturn.backward")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
                             .frame(minHeight: 44).contentShape(Rectangle())
                     }
@@ -66,7 +69,8 @@ struct FamilyCanvas: View {
                     if let parent = person(pid) {
                         VStack(spacing: 6) {
                             HStack(spacing: 8) { parentBoxes(of: parent, compact: true) }
-                            Text("\(parent.givenName)'s parents").font(.caption).foregroundStyle(Palette.muted)
+                            Text(parent.givenName == FamilyBuilder.unknownParentName ? "Their parents" : "\(parent.givenName)'s parents")
+                                .font(.caption).foregroundStyle(Palette.muted)
                         }
                     }
                 }
