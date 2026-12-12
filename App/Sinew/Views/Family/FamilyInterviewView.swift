@@ -190,7 +190,7 @@ struct FamilyInterviewView: View {
 
     private func hint(_ step: Step, anchor a: PersonData) -> String {
         switch step {
-        case .partner: return "Current or late. Add former partners later from your profile."
+        case .partner: return "Your current partner. Add former or late partners from the tree, where you can mark them as former."
         case .rootParents: return "Choose which side each one's family belongs to. You can change it later."
         case .rootSiblings: return "They're linked to your parents automatically. Add half-siblings later from their profile."
         case .rootChildren:

@@ -85,7 +85,7 @@ struct QuickAddSheet: View {
             }
             if relation == .partner, let binding = optionsBinding {
                 Section {
-                    Toggle("Former partner", isOn: binding.ended).tint(Palette.mulberry)
+                    Toggle("Former or late partner", isOn: binding.ended).tint(Palette.mulberry)
                 } footer: {
                     Text("Divorced, separated or widowed. Children are still linked to both parents.")
                 }
