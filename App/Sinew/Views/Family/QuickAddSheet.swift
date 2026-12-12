@@ -10,6 +10,9 @@ struct QuickAddSheet: View {
     @Query private var relationships: [Relationship]
     let anchor: PersonData
     let relation: AddRelation
+    /// Placement chosen by where the empty box was in the tree.
+    var preset: AddOptions? = nil
+    @State private var showOptions = false
     @State private var entries: [QuickEntry] = [QuickEntry()]
     @State private var options: AddOptions?
     /// For two parents added together: where the second one goes.
@@ -67,6 +70,7 @@ struct QuickAddSheet: View {
 
             if let binding = optionsBinding {
                 Section {
+                  DisclosureGroup(isExpanded: $showOptions) {
                     PlacementPicker(title: twoParents ? "First parent's family line" : "Family line", options: binding,
                                     allowPrivate: app.isKeeper)
                     if twoParents, let second = secondBinding {
@@ -78,6 +82,9 @@ struct QuickAddSheet: View {
                             ForEach(RelationshipQualifier.allCases) { Text($0.label).tag($0) }
                         }
                     }
+                  } label: {
+                    Text("Family line and links").frame(minHeight: 44)
+                  }
                 } header: { Text("Filled in for you") } footer: { Text(sideFooter(binding.wrappedValue)) }
             }
 
@@ -100,7 +107,7 @@ struct QuickAddSheet: View {
         }
         .onAppear {
             if options == nil {
-                options = builder.defaultOptions(for: relation, of: anchor)
+                options = preset ?? builder.defaultOptions(for: relation, of: anchor)
                 if relation == .parent {
                     // The second parent of the keeper usually belongs on the other side.
                     var o = builder.defaultOptions(for: relation, of: anchor)
@@ -215,7 +222,13 @@ struct QuickAddSheet: View {
         } else {
             payloads = builder.plan(adding: filled, as: relation, of: anchor, options: options)
         }
-        if await app.commitAll(payloads, note: note) { dismiss() }
+        if await app.commitAll(payloads, note: note) {
+            if app.isKeeper {
+                let names = filled.map(\.givenName).map { $0.trimmingCharacters(in: .whitespaces) }
+                app.banner = "\(ListFormatter.localizedString(byJoining: names)) added and linked to \(anchor.givenName)."
+            }
+            dismiss()
+        }
     }
 }
 

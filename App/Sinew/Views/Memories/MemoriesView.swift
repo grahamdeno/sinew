@@ -118,11 +118,16 @@ struct StoryRow: View {
                 if let audio = story.audioID {
                     Button { player.toggle(audio) } label: {
                         Label(player.playingID == audio ? "Stop" : "Listen", systemImage: player.playingID == audio ? "stop.fill" : "play.fill")
+                            .frame(minHeight: 44)
                     }
                     .buttonStyle(.bordered).tint(Palette.mulberry)
                 }
                 Spacer()
-                if app.canEdit { Button("Edit") { editing = true }.font(.subheadline) }
+                if app.canEdit {
+                    Button { editing = true } label: {
+                        Text("Edit").font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                }
             }
         }
         .cardStyle()

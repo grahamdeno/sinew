@@ -211,16 +211,17 @@ struct PeopleNames: View {
     }
 }
 
-/// Top-of-screen note after a save or a sharing event.
+/// A short note after a save or a sharing event, shown near the bottom of the screen.
 struct BannerView: View {
     let text: String
     var body: some View {
         Text(text)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.white)
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(Palette.plumNoir, in: Capsule())
-            .padding(.top, 8)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .background(Palette.plumNoir, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.horizontal, 20)
             .accessibilityAddTraits(.isStaticText)
     }
 }

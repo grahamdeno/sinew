@@ -29,7 +29,7 @@ struct HealthView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
                             ForEach(coreAndChildren) { p in
-                                Button(p.givenName) { rootID = p.id }
+                                Button { rootID = p.id } label: { Text(p.givenName).frame(minWidth: 44, minHeight: 44) }
                                     .buttonStyle(.bordered)
                                     .tint(p.id == root ? Palette.mulberry : Palette.muted)
                                     .accessibilityAddTraits(p.id == root ? .isSelected : [])

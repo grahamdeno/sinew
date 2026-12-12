@@ -12,8 +12,13 @@ struct TreeView: View {
     @State private var search = ""
     @State private var adding = false
     @State private var quickAdd: QuickAddTarget?
+    @State private var focusID: UUID?
+    @State private var openID: UUID?
+    @State private var showEveryone = false
 
-    struct QuickAddTarget: Identifiable { let id = UUID(); let anchor: PersonData; let relation: AddRelation }
+    struct QuickAddTarget: Identifiable {
+        let id = UUID(); let anchor: PersonData; let relation: AddRelation; var options: AddOptions? = nil
+    }
 
     enum Filter: String, CaseIterable, Identifiable { case everyone, sideA, sideB; var id: String { rawValue } }
 
@@ -56,62 +61,75 @@ struct TreeView: View {
                     Text("\(people.count) people · \(stories.count) stories · \(photos.count) photos")
                         .font(.subheadline).foregroundStyle(Palette.muted)
                 }
-                Picker("Show", selection: $filter) {
-                    Text("Everyone").tag(Filter.everyone)
-                    Text(short(app.settingsData.sideAName)).tag(Filter.sideA)
-                    Text(short(app.settingsData.sideBName)).tag(Filter.sideB)
-                }
-                .pickerStyle(.segmented)
-
-                if people.isEmpty {
+                if let rootID {
+                    if app.canEdit {
+                        Text("Tap a dashed box to add someone. Tap a person to see and add their family.")
+                            .font(.subheadline).foregroundStyle(Palette.ink)
+                    }
+                    FamilyCanvas(people: people.map(\.data), graph: graph, rootID: rootID,
+                                 focusID: Binding(get: { focusID ?? rootID }, set: { focusID = $0 }),
+                                 onAdd: { slot in quickAdd = QuickAddTarget(anchor: slot.anchor, relation: slot.relation, options: slot.options) },
+                                 onOpen: { openID = $0 })
+                        .cardStyle(padding: 12)
+                } else if people.isEmpty {
                     EmptyStateView(symbol: "tree", title: "Your tree starts here", message: "Add yourself, then parents and grandparents.")
                 }
-                ForEach(rows) { row in
-                    let gen = row.id, members = row.members
-                    VStack(alignment: .leading, spacing: 8) {
-                        SectionLabel(text: label(gen))
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(members) { p in
-                                    NavigationLink(value: p.id) { PersonCard(person: p, isRoot: p.id == rootID) }
-                                        .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                }
-                if app.canEdit {
-                    if let rootID, let me = people.first(where: { $0.id == rootID }) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Add to your tree").font(.headline).foregroundStyle(Palette.ink)
-                            Text(missingHint).font(.caption).foregroundStyle(Palette.muted)
-                            AddRelativesBar { quickAdd = QuickAddTarget(anchor: me.data, relation: $0) }
-                            Text("Or open anyone in the tree to add their parents, partner, children or siblings.")
-                                .font(.caption).foregroundStyle(Palette.muted)
-                        }
-                        .cardStyle()
-                    }
-                    if app.isKeeper {
+
+                if app.isKeeper {
                     Button { app.showInterview = true } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "questionmark.bubble.fill").font(.title2).foregroundStyle(Palette.antiqueGold)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading) {
-                                Text("Build your tree by answering questions").font(.headline).foregroundStyle(Palette.ink)
-                                Text("Parents, brothers and sisters, children, grandparents. A few minutes.")
+                                Text("Or answer a few questions").font(.headline).foregroundStyle(Palette.ink)
+                                Text("Parents, brothers and sisters, children, grandparents.")
                                     .font(.caption).foregroundStyle(Palette.muted)
                             }
                             Spacer()
                         }
                         .cardStyle()
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    }
-                    Button { adding = true } label: {
-                        Text("Add someone not connected yet").font(.subheadline).foregroundStyle(Palette.mulberry)
-                            .frame(minHeight: 44).contentShape(Rectangle())
-                    }
                 }
+
+                DisclosureGroup(isExpanded: $showEveryone) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Picker("Show", selection: $filter) {
+                            Text("Everyone").tag(Filter.everyone)
+                            Text(short(app.settingsData.sideAName)).tag(Filter.sideA)
+                            Text(short(app.settingsData.sideBName)).tag(Filter.sideB)
+                        }
+                        .pickerStyle(.segmented)
+                        .controlSize(.large)
+                        ForEach(rows) { row in
+                            let gen = row.id, members = row.members
+                            VStack(alignment: .leading, spacing: 8) {
+                                SectionLabel(text: label(gen))
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 10) {
+                                        ForEach(members) { p in
+                                            Button { openID = p.id } label: { PersonCard(person: p, isRoot: p.id == rootID) }
+                                                .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if app.canEdit {
+                            Button { adding = true } label: {
+                                Text("Add someone not connected yet").font(.subheadline).foregroundStyle(Palette.mulberry)
+                                    .frame(minHeight: 44).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.top, 10)
+                } label: {
+                    Text("Everyone in the tree (\(people.count))").font(.headline).foregroundStyle(Palette.ink)
+                        .frame(minHeight: 44)
+                }
+                .tint(Palette.mulberry)
             }
             .padding(20)
         }
@@ -119,8 +137,12 @@ struct TreeView: View {
         .searchable(text: $search, prompt: "Search the family")
         .navigationTitle("Family")
         .navigationDestination(for: UUID.self) { PersonView(personID: $0) }
+        .navigationDestination(item: $openID) { PersonView(personID: $0) }
         .sheet(isPresented: $adding) { NavigationStack { PersonEditor(original: nil) } }
-        .sheet(item: $quickAdd) { t in NavigationStack { QuickAddSheet(anchor: t.anchor, relation: t.relation) } }
+        .sheet(item: $quickAdd) { t in
+            NavigationStack { QuickAddSheet(anchor: t.anchor, relation: t.relation, preset: t.options) }
+                .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $app.showInterview) { NavigationStack { FamilyInterviewView() } }
         .refreshable { await app.refreshSharing() }
     }

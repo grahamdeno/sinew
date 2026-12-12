@@ -20,9 +20,16 @@ struct RootView: View {
                     MainTabs()
                 }
             }
+            // Bigger segmented controls and bordered buttons everywhere, for easier tapping.
+            .controlSize(.large)
             if let banner = app.banner {
-                BannerView(text: banner)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                // Near the bottom, where the thumb and eyes already are, above the tab bar.
+                VStack {
+                    Spacer()
+                    BannerView(text: banner)
+                        .padding(.bottom, 64)
+                }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                     .task {
                         try? await Task.sleep(for: .seconds(3))
                         withAnimation { app.banner = nil }

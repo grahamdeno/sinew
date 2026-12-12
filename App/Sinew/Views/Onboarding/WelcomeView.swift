@@ -29,8 +29,10 @@ struct WelcomeView: View {
                     VStack(spacing: 12) {
                         Button("Start your family record") { path.append(.create) }.buttonStyle(PrimaryButtonStyle())
                         Button("I have an invitation") { path.append(.join) }.buttonStyle(SecondaryButtonStyle())
-                        Button("Restore from a backup") { path.append(.restore) }
-                            .font(.subheadline).foregroundStyle(Palette.mulberry).frame(minHeight: 44)
+                        Button { path.append(.restore) } label: {
+                            Text("Restore from a backup").font(.subheadline).foregroundStyle(Palette.mulberry)
+                                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                        }
                     }
                 }
                 .padding(24)
