@@ -9,6 +9,8 @@ struct MembersView: View {
     @State private var inviting = false
     @State private var savingCode = false
     @State private var removing: MemberProfile?
+    @State private var reclaiming = false
+    @State private var deleting = false
 
     var body: some View {
         Form {
@@ -21,7 +23,32 @@ struct MembersView: View {
                 } footer: {
                     Text("Your record is encrypted on this iPhone before it's shared. Our relay only holds locked data and can't read names, stories, photos or health details.")
                 }
+            } else if sync.needsReclaim() {
+                // Restored from a backup: taking over is a choice, because it signs out the old iPhone (CR-17).
+                Section {
+                    Button(sync.isSyncing ? "Taking over…" : "Make this iPhone the keeper") { reclaiming = true }
+                        .disabled(sync.isSyncing)
+                } footer: {
+                    Text("This iPhone was restored from a backup. Making it the keeper lets you share again. Your old iPhone stops sharing, and relatives get new keys. Anything added on the old iPhone since the backup is kept.")
+                }
             } else {
+                if !sync.pendingWidening.isEmpty {
+                    Section {
+                        ForEach(sync.pendingWidening) { w in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(w.title.isEmpty ? "An item" : w.title).font(.headline)
+                                Text("\(ScopePolicy.audience(w.from, lines: app.lines)) → \(ScopePolicy.audience(w.to, lines: app.lines)), \(w.newReaders) more \(w.newReaders == 1 ? "person" : "people")")
+                                    .font(.caption).foregroundStyle(Palette.muted)
+                            }
+                        }
+                        Button(sync.isSyncing ? "Sharing…" : "Share with more people") {
+                            Task { await sync.confirmWidening(sync.pendingWidening) }
+                        }
+                        .disabled(sync.isSyncing)
+                    } header: { Text("Waiting for you") } footer: {
+                        Text("These changes would let more relatives see these items. Until you agree, they stay shared as before.")
+                    }
+                }
                 Section {
                     Button("Invite a relative", systemImage: "person.badge.plus") {
                         // The recovery code must be saved before anyone else depends on this record.
@@ -52,6 +79,17 @@ struct MembersView: View {
                 if let last = app.link?.lastSync {
                     Section { LabeledContent("Last shared", value: last.formatted(date: .abbreviated, time: .shortened)) }
                 }
+                if sync.unopenedSuggestions > 0 {
+                    Section {
+                        Text("\(sync.unopenedSuggestions) \(sync.unopenedSuggestions == 1 ? "suggestion" : "suggestions") couldn't be opened on this iPhone. They stay on the family server; ask the sender to open Sinew so it can send them again.")
+                            .font(.footnote).foregroundStyle(Palette.muted)
+                    }
+                }
+                Section {
+                    Text("Relatives can see how many family lines there are and who holds which line, but not the names or anything in lines they don't hold. The family server sees only locked data, its size and when it changes.")
+                        .font(.footnote).foregroundStyle(Palette.muted)
+                    Button("Delete the family from the server", role: .destructive) { deleting = true }
+                }
             }
             if let e = sync.lastError { Text(e).foregroundStyle(Palette.error) }
         }
@@ -63,6 +101,16 @@ struct MembersView: View {
             NavigationStack {
                 RecoveryCodeView(code: app.vault?.recoveryCode ?? "") { app.recoveryCodeSaved = true; savingCode = false }
             }
+        }
+        .confirmationDialog("Make this iPhone the keeper?", isPresented: $reclaiming, titleVisibility: .visible) {
+            Button("Make this iPhone the keeper") { Task { await sync.reclaimKeeper() } }
+        } message: {
+            Text("Your old iPhone will stop sharing with the family. Use this only if you no longer use it.")
+        }
+        .confirmationDialog("Delete the family from the server?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete from the server", role: .destructive) { Task { await sync.deleteFromServer() } }
+        } message: {
+            Text("Relatives stop receiving updates, and everything shared is removed from the family server. Your own record stays on this iPhone.")
         }
         .confirmationDialog("Remove \(removing?.name ?? "this relative")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible) {
@@ -128,7 +176,7 @@ struct InviteView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(c.name).font(.headline)
                             Text("Check their screen shows \(c.safetyCode)").font(.subheadline).foregroundStyle(Palette.muted)
-                            Button("Add \(c.name)") { Task { await sync.admit(c, invite: invite, personID: personID); if sync.lastError == nil { dismiss() } } }
+                            Button("Add \(c.name)") { Task { if await sync.admit(c, invite: invite, personID: personID) == nil { dismiss() } } }
                                 .buttonStyle(GoldButtonStyle())
                         }
                     }

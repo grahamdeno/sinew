@@ -231,6 +231,6 @@ and the relay reads nothing.
 8. **What others can see.** Every member can see how many lines exist and which member holds which line. The relay can
    also see record counts, sizes and timing per line. Only names and content are hidden. The app says so on the sharing screen.
 9. **Old builds.** Sharing is never switched on in a build earlier than the first one that implements version 1.2
-   (older builds can't decode an `ln-` scope; build number recorded here when known).
+   (older builds can't decode an `ln-` scope). The first build with the full 1.2 client and relay is 0.1 (1009) or later.
 10. **Not changed:** keys and their types, envelope and signature formats, the manifest chain, rollback heads,
     recovery, inbox and blob rules.

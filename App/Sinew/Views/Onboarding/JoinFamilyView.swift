@@ -58,8 +58,8 @@ struct JoinFamilyView: View {
     private func join() async {
         guard let invite = invite ?? prefilled else { return }
         if app.vault == nil { _ = try? app.createVault() }
-        await sync.requestJoin(invite, name: name.trimmingCharacters(in: .whitespaces))
-        if sync.lastError == nil { app.pendingInvite = nil; app.objectWillChange.send() }
+        let failure = await sync.requestJoin(invite, name: name.trimmingCharacters(in: .whitespaces))
+        if failure == nil { app.pendingInvite = nil; app.objectWillChange.send() }
     }
 }
 
@@ -141,8 +141,7 @@ struct RestoreView: View {
             let contents = try BackupService.open(file, vault: vault)
             try app.adopt(vault)
             try BackupService.restore(contents, into: app.store)
-            // A keeper on a new phone takes back the family with the recovery key.
-            if app.isKeeper && app.link != nil && SyncEngine.isAvailable { await sync.reclaimKeeper() }
+            // Taking back a shared family is offered on the Members screen, with what it does to the old iPhone (CR-17).
             app.objectWillChange.send()
         } catch {
             self.error = error.localizedDescription

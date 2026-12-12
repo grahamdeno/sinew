@@ -294,6 +294,9 @@ final class FamilyLink {
     var chainData: Data
     var lastSync: Date?
     var lastError: String
+    /// Everything else sharing remembers (SharingState as JSON), kept here rather than in UserDefaults (CR-21).
+    /// Added in build 0.1 (1009); a new column with a default, so existing stores migrate on their own.
+    var stateData: Data = Data()
 
     init(familyID: String, pin: String, role: Role, scopes: [Scope]) {
         self.familyID = familyID

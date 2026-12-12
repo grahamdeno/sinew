@@ -164,9 +164,9 @@ final class AppState: ObservableObject {
             }
             return true
         case .contributor:
-            await sync.suggest(payload, note: note)
-            if sync.lastError == nil && !quiet { banner = "Sent to the keeper for approval." }
-            return sync.lastError == nil
+            let failure = await sync.suggest(payload, note: note)
+            if failure == nil && !quiet { banner = "Sent to the keeper for approval." }
+            return failure == nil
         case .viewer:
             return false
         }
@@ -224,8 +224,7 @@ final class AppState: ObservableObject {
 
     /// Erases everything on this phone, including keys. Used by "Erase this phone's copy".
     func eraseAll() {
-        store.eraseSharedCopy()
-        ScopeKeyring.eraseAll()
+        sync.leaveFamily()
         Keychain.delete(VaultKeys.seedAccount)
         vault = nil
         AttachmentStore.shared.vault = nil

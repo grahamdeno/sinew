@@ -31,6 +31,13 @@ enum ScopeKeyring {
         return out
     }
 
+    /// Drops every key for a scope this phone no longer reads (protocol 1.2, item 6).
+    static func remove(scope: Scope) {
+        let gone = all().filter { $0.scope == scope }
+        for e in gone { Keychain.delete(account(e.scope, e.epoch)) }
+        try? Keychain.set(try WireJSON.encode(Array(all().subtracting(gone))), for: indexAccount)
+    }
+
     static func eraseAll() {
         for e in all() { Keychain.delete(account(e.scope, e.epoch)) }
         Keychain.delete(indexAccount)

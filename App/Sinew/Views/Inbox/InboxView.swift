@@ -70,10 +70,21 @@ struct SuggestionCard: View {
                 Text(item.createdAt, style: .relative).font(.caption).foregroundStyle(Palette.muted)
             }
             if let p = item.payload {
-                HStack { Tag(text: (p.isDeletion ? "Remove " : "New ") + p.kindLabel.lowercased(), kind: .gold); Spacer() }
-                Text(p.summary).font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
-                detail(p)
-                AudienceLabel(scope: app.store.policy.scope(for: p))
+                // What the suggestion changes, against what this phone holds now (CR-08).
+                let old = sync.existing(for: p)
+                let verb = p.isDeletion ? "Remove " : old == nil ? "New " : "Change "
+                HStack { Tag(text: verb + (old ?? p).kindLabel.lowercased(), kind: .gold); Spacer() }
+                Text(p.isDeletion ? (old?.summary ?? "An item that's already gone") : p.summary)
+                    .font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
+                if p.isDeletion, case .person? = old {
+                    Text("Approving also removes their links and health entries.").font(.caption).foregroundStyle(Palette.error)
+                } else if let old, !p.isDeletion, old.summary != p.summary {
+                    Text("Was: \(old.summary)").font(.caption).foregroundStyle(Palette.muted)
+                }
+                if !p.isDeletion {
+                    detail(p)
+                    AudienceLabel(scope: app.store.policy.scope(for: SuggestionMerge.merge(p, over: old)))
+                }
             }
             if !item.note.isEmpty { Text("“\(item.note)”").font(.subheadline).italic().foregroundStyle(Palette.muted) }
             HStack(spacing: 10) {

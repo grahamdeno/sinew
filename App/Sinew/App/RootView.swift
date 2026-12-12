@@ -22,13 +22,11 @@ struct RootView: View {
             }
             // Bigger segmented controls and bordered buttons everywhere, for easier tapping.
             .controlSize(.large)
-            if lock.isLocked && app.isSetUp {
-                LockedView()
-            }
+            // The lock screen lives in its own window above sheets (LockWindow).
         }
         .screenBackground()
         .task { await app.becameActive() }
-        .onAppear { BannerWindow.install(app: app) }
+        .onAppear { BannerWindow.install(app: app); LockWindow.install(app: app) }
         .sheet(item: Binding(get: { app.isSetUp ? nil : app.pendingInvite.map(InviteBox.init) },
                              set: { if $0 == nil { app.pendingInvite = nil } })) { box in
             NavigationStack { JoinFamilyView(prefilled: box.invite) }

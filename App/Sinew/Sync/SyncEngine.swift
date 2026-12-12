@@ -2,12 +2,17 @@ import CryptoKit
 import Foundation
 import SwiftData
 
-/// Runs family sharing on this phone, following docs/sharing-protocol.md (version 1.1, first build scope).
-/// The keeper publishes signed, sealed records; relatives pull what their keys open and send suggestions back.
+/// Runs family sharing on this phone (docs/sharing-protocol.md, version 1.2). The rules live in
+/// Sharing/SyncCore.swift, which is tested end to end against an in-memory relay; this file connects them to the
+/// app's store, the Keychain and the network.
 @MainActor
 final class SyncEngine: ObservableObject {
     @Published private(set) var isSyncing = false
     @Published var lastError: String?
+    /// Items that would show to more people, waiting for the keeper (protocol 1.2, item 3).
+    @Published private(set) var pendingWidening: [KeeperSync.Widening] = []
+    /// Suggestions on the relay that this phone couldn't open (CR-20).
+    @Published private(set) var unopenedSuggestions = 0
 
     let store: FamilyStore
     let identity: DeviceIdentity
@@ -23,62 +28,91 @@ final class SyncEngine: ObservableObject {
 
     var link: FamilyLink? { store.link() }
 
-    private func client(_ link: FamilyLink) throws -> RelayClient {
-        try RelayClient.make(familyID: link.familyID, identity: identity)
-    }
-
-    private func chain(_ link: FamilyLink) -> [SignedObject] {
-        (try? WireJSON.decode([SignedObject].self, link.chainData)) ?? []
+    private func parts(_ link: FamilyLink) throws -> (SyncCore, StoreLocal) {
+        let local = StoreLocal(store: store, link: link)
+        let core = SyncCore(relay: try RelayClient.make(familyID: link.familyID, identity: identity), local: local,
+                            keys: KeychainScopeKeys(), identity: identity, familyID: link.familyID, pin: link.pin)
+        return (core, local)
     }
 
     func manifest() -> Manifest? {
         guard let link else { return nil }
-        let c = chain(link)
-        guard !c.isEmpty else { return nil }
-        return try? ManifestChain.verify(c, familyID: link.familyID, pin: link.pin)
+        let c = StoreLocal(store: store, link: link).chain
+        return c.isEmpty ? nil : try? ManifestChain.verify(c, familyID: link.familyID, pin: link.pin)
     }
 
-    private func run(_ work: () async throws -> Void) async {
-        guard !isSyncing else { return }
+    // MARK: One action at a time
+
+    /// Sharing actions run one after another; a second one waits for the first instead of being dropped (CR-14).
+    /// Returns nil on success, or the error to show.
+    @discardableResult
+    private func run(_ work: () async throws -> Void) async -> String? {
+        while isSyncing { try? await Task.sleep(for: .milliseconds(100)) }
         isSyncing = true
         defer { isSyncing = false }
+        var message: String?
         do {
             try await work()
-            lastError = nil
             link?.lastSync = .now
             link?.lastError = ""
         } catch {
-            lastError = error.localizedDescription
-            link?.lastError = error.localizedDescription
+            message = error.localizedDescription
+            link?.lastError = message ?? ""
         }
+        lastError = message
         try? store.context.save()
+        return message
     }
 
-    // MARK: Keeper: start a family
+    // MARK: Keeper
 
-    func createFamily() async {
+    @discardableResult
+    func createFamily() async -> String? {
         await run {
             guard link == nil, let vault else { return }
             let familyID = Data.random(16).hex
-            let me = ManifestMember(memberID: identity.memberID, signPub: identity.signPub, agreePub: identity.agreePub,
-                                    role: .keeper, scopes: Scope.initial)
-            let manifest = Manifest(familyID: familyID, version: 1, prevHash: "", members: [me],
-                                    epochs: Dictionary(uniqueKeysWithValues: Scope.initial.map { ($0.rawValue, 1) }),
-                                    recoveryPub: vault.recoverySigningKey.publicKey.x963Representation)
-            let signed = try SignedObject.make(manifest, signer: identity.signing)
-            let relay = try RelayClient.make(familyID: familyID, identity: identity)
-            try await relay.putManifest(signed, version: 1)
-            for scope in Scope.initial { try ScopeKeyring.store(SymmetricKey(size: .bits256), scope: scope, epoch: 1) }
             let link = FamilyLink(familyID: familyID, pin: identity.signPub.sha256.hex, role: .keeper, scopes: Scope.initial)
-            link.chainData = try WireJSON.encode([signed])
-            link.manifestVersion = 1
             store.context.insert(link)
-            try store.context.save()
-            try await publish(relay: relay, manifest: manifest)
+            let (core, local) = try parts(link)
+            do {
+                try await KeeperSync.createFamily(relay: core.relay, local: local, keys: core.keys, identity: identity,
+                                                  familyID: familyID, recoveryPub: vault.recoverySigningKey.publicKey.x963Representation)
+            } catch {
+                store.context.delete(link)
+                throw error
+            }
+            try await keeperSync(core)
         }
     }
 
-    // MARK: Keeper: invites
+    private func keeperSync(_ core: SyncCore) async throws {
+        let report = try await KeeperSync(core: core).sync()
+        pendingWidening = report.waitingForConfirmation
+        if let link, let m = try? core.manifest() {
+            link.manifestVersion = m.version
+            link.scopes = m.member(identity.memberID)?.scopes ?? link.scopes
+        }
+    }
+
+    @discardableResult
+    func publishNow() async -> String? {
+        await run {
+            guard let link, link.role == .keeper else { return }
+            try await keeperSync(try parts(link).0)
+        }
+    }
+
+    /// The keeper agrees to show these items to more people, then they are shared.
+    @discardableResult
+    func confirmWidening(_ items: [KeeperSync.Widening]) async -> String? {
+        await run {
+            guard let link, link.role == .keeper else { return }
+            let (core, local) = try parts(link)
+            for w in items { local.sharing.confirmedWidening[w.key] = w.to.rawValue }
+            try local.save()
+            try await keeperSync(core)
+        }
+    }
 
     struct JoinCandidate: Identifiable {
         var id: String { request.signPub.base64EncodedString() }
@@ -89,14 +123,14 @@ final class SyncEngine: ObservableObject {
 
     func makeInvite(role: Role, scopes: [Scope]) throws -> Invite {
         guard let link, link.role == .keeper else { throw WireError.notKeeper }
-        let invite = Invite(familyID: link.familyID, pin: link.pin, secret: Data.random(32), role: role,
-                            scopes: Array(Set(scopes + [.core]).subtracting([.private])).sorted())
-        return invite
+        let live = Set(manifest()?.liveScopes ?? Scope.initial)
+        return Invite(familyID: link.familyID, pin: link.pin, secret: Data.random(32), role: role,
+                      scopes: Array(Set(scopes + [.core]).subtracting([.private]).intersection(live)).sorted())
     }
 
     func checkJoins(_ invite: Invite) async throws -> [JoinCandidate] {
         guard let link else { return [] }
-        let requests = try await client(link).joins(invite.inviteID)
+        let requests = try await RelayClient.make(familyID: link.familyID, identity: identity).joins(invite.inviteID)
         return requests.compactMap { r in
             guard let name = try? r.open(secret: invite.secret) else { return nil }
             return JoinCandidate(request: r, name: name,
@@ -104,243 +138,86 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    func admit(_ candidate: JoinCandidate, invite: Invite, personID: UUID?) async {
+    /// Adds a relative after the safety codes match. Saved on this phone first, so an interrupted add finishes on
+    /// the next sync (CR-16).
+    @discardableResult
+    func admit(_ candidate: JoinCandidate, invite: Invite, personID: UUID?) async -> String? {
         await run {
-            guard let link, var manifest = manifest() else { return }
-            let relay = try client(link)
+            guard let link, link.role == .keeper else { return }
+            let (core, local) = try parts(link)
             let member = ManifestMember(memberID: MemberID.of(signPub: candidate.request.signPub),
                                         signPub: candidate.request.signPub, agreePub: candidate.request.agreePub,
                                         role: invite.role, scopes: invite.scopes)
-            manifest.members.removeAll { $0.memberID == member.memberID }
-            manifest.members.append(member)
-            try await writeManifest(manifest, relay: relay, link: link)
-            for scope in invite.scopes {
-                let epoch = manifest.epoch(scope)
-                guard let key = ScopeKeyring.key(scope, epoch: epoch) else { continue }
-                let grant = try ScopeGrant.make(key: key, familyID: link.familyID, scope: scope, epoch: epoch, to: member,
-                                                keeper: identity.signing)
-                try await relay.putGrant(grant, scope: scope, epoch: epoch, memberID: member.memberID)
-            }
+            local.sharing.pendingMembers.removeAll { $0.memberID == member.memberID }
+            local.sharing.pendingMembers.append(member)
             store.apply(.member(MemberData(memberID: member.memberID, name: candidate.name, role: invite.role,
                                            scopes: invite.scopes, personID: personID)))
-            try? await relay.closeInvite(invite.inviteID)
-            try await publish(relay: relay, manifest: manifest)
+            try local.save()
+            try await keeperSync(core)
+            try? await core.relay.closeInvite(invite.inviteID)
         }
     }
 
-    /// Removes a member: new manifest, new keys for every scope they held, and records re-sealed under them.
+    /// Removes a member: new keys for every scope they held, records sealed again, and the others sent the new keys.
     /// Anything the member already downloaded stays on their phone (stated in the app).
-    func remove(memberID: String) async {
+    @discardableResult
+    func remove(memberID: String) async -> String? {
         await run {
-            guard let link, var manifest = manifest(), let removed = manifest.member(memberID), removed.role != .keeper else { return }
-            let relay = try client(link)
-            manifest.members.removeAll { $0.memberID == memberID }
-            for scope in removed.scopes {
-                manifest.epochs[scope.rawValue] = manifest.epoch(scope) + 1
-                try ScopeKeyring.store(SymmetricKey(size: .bits256), scope: scope, epoch: manifest.epoch(scope))
-            }
-            try await writeManifest(manifest, relay: relay, link: link)
-            try await grantAll(scopes: removed.scopes, manifest: manifest, relay: relay)
-            // Force every record in those scopes to be sealed again under the new epoch.
-            for record in syncRecords() where removed.scopes.contains(record.scope) { record.payloadHash = "" }
+            guard let link, link.role == .keeper else { return }
             store.delete(type: .member, recordID: "member-\(memberID)")
-            try await publish(relay: relay, manifest: manifest)
+            try await keeperSync(try parts(link).0)
         }
-    }
-
-    private func grantAll(scopes: [Scope], manifest: Manifest, relay: RelayClient) async throws {
-        for member in manifest.members where member.role != .keeper {
-            for scope in member.scopes where scopes.contains(scope) {
-                let epoch = manifest.epoch(scope)
-                guard let key = ScopeKeyring.key(scope, epoch: epoch) else { continue }
-                let grant = try ScopeGrant.make(key: key, familyID: manifest.familyID, scope: scope, epoch: epoch, to: member,
-                                                keeper: identity.signing)
-                try await relay.putGrant(grant, scope: scope, epoch: epoch, memberID: member.memberID)
-            }
-        }
-    }
-
-    private func writeManifest(_ next: Manifest, relay: RelayClient, link: FamilyLink, signer: P256.Signing.PrivateKey? = nil) async throws {
-        var chain = chain(link)
-        guard let last = chain.last else { throw WireError.brokenChain }
-        var m = next
-        m.version = link.manifestVersion + 1
-        m.prevHash = last.body.sha256.hex
-        let signed = try SignedObject.make(m, signer: signer ?? identity.signing)
-        try await relay.putManifest(signed, version: m.version)
-        chain.append(signed)
-        link.chainData = try WireJSON.encode(chain)
-        link.manifestVersion = m.version
-        try store.context.save()
-    }
-
-    // MARK: Keeper: publish records
-
-    private func syncRecords() -> [SyncRecord] { (try? store.context.fetch(FetchDescriptor<SyncRecord>())) ?? [] }
-
-    private var headSeqs: [String: Int] {
-        get { (UserDefaults.standard.dictionary(forKey: "headSeqs") as? [String: Int]) ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "headSeqs") }
-    }
-
-    func publishNow() async {
-        await run {
-            guard let link, link.role == .keeper, let manifest = manifest() else { return }
-            try await publish(relay: try client(link), manifest: manifest)
-        }
-    }
-
-    private func publish(relay: RelayClient, manifest: Manifest) async throws {
-        let policy = store.policy
-        let familyID = manifest.familyID
-        var existing = Dictionary(syncRecords().map { ($0.recordID, $0) }, uniquingKeysWith: { a, b in a.rev >= b.rev ? a : b })
-        var touched = Set<Scope>()
-        var current = Set<String>()
-
-        for var payload in store.allPayloads() {
-            let scope = policy.scope(for: payload)
-            let recordID = payload.recordID
-            current.insert(recordID)
-            payload = try await attachBlobs(payload, relay: relay)
-            let hash = try WireJSON.encode(payload).sha256.hex
-            let prior = existing[recordID]
-            if let prior, prior.scope == scope, prior.payloadHash == hash { continue }
-            var rev = (prior?.rev ?? 0) + 1
-            if let prior, prior.scope != scope {
-                // Rescoping is a deletion in the old scope plus a new record (protocol 1.1, item 11).
-                try await putRecord(.deletion(type: payload.type, recordID: recordID), scope: prior.scope, rev: rev,
-                                    manifest: manifest, relay: relay)
-                prior.payloadHash = "deleted"
-                prior.rev = rev
-                touched.insert(prior.scope)
-                rev += 1
-            }
-            try await putRecord(payload, scope: scope, rev: rev, manifest: manifest, relay: relay)
-            if let prior, prior.scope == scope {
-                prior.rev = rev
-                prior.payloadHash = hash
-            } else {
-                let r = SyncRecord(recordID: recordID, scope: scope, rev: rev, payloadHash: hash)
-                store.context.insert(r)
-                existing[recordID] = r
-            }
-            touched.insert(scope)
-        }
-
-        // Records deleted on this phone become deletions on the relay.
-        for record in syncRecords() where !current.contains(record.recordID) && record.payloadHash != "deleted" {
-            record.rev += 1
-            try await putRecord(.deletion(type: deletionType(record) ?? .person, recordID: record.recordID), scope: record.scope,
-                                rev: record.rev, manifest: manifest, relay: relay)
-            record.payloadHash = "deleted"
-            touched.insert(record.scope)
-        }
-        try store.context.save()
-
-        // Signed heads for every scope that changed, so relatives can tell if anything is missing.
-        var seqs = headSeqs
-        for scope in touched {
-            let revs = Dictionary(syncRecords().filter { $0.scope == scope }.map { ($0.recordID, $0.rev) },
-                                  uniquingKeysWith: { max($0, $1) })
-            let epoch = manifest.epoch(scope)
-            guard let key = ScopeKeyring.key(scope, epoch: epoch) else { continue }
-            if seqs[scope.rawValue] == nil, let current = try await relay.head(scope),
-               let h = try? WireJSON.decode(ScopeHead.self, current.body) {
-                seqs[scope.rawValue] = h.seq
-            }
-            let seq = (seqs[scope.rawValue] ?? 0) + 1
-            let head = try ScopeHead.make(revs: revs, familyID: familyID, scope: scope, seq: seq, epoch: epoch, key: key,
-                                          keeper: identity.signing)
-            try await relay.putHead(head, scope: scope, seq: seq)
-            seqs[scope.rawValue] = seq
-        }
-        headSeqs = seqs
-    }
-
-    /// The type of a deleted record, remembered from its type prefix in the type map.
-    private func deletionType(_ record: SyncRecord) -> RecordType? {
-        (UserDefaults.standard.dictionary(forKey: "recordTypes") as? [String: String])?[record.recordID].flatMap(RecordType.init)
-    }
-
-    private func putRecord(_ payload: RecordPayload, scope: Scope, rev: Int, manifest: Manifest, relay: RelayClient) async throws {
-        let epoch = manifest.epoch(scope)
-        guard let key = ScopeKeyring.key(scope, epoch: epoch) else { throw WireError.notForMe }
-        let object = try RecordEnvelope.seal(payload, familyID: manifest.familyID, scope: scope, epoch: epoch, rev: rev,
-                                             key: key, keeper: identity.signing)
-        try await relay.putRecord(object, scope: scope, recordID: payload.recordID, rev: rev)
-        var types = (UserDefaults.standard.dictionary(forKey: "recordTypes") as? [String: String]) ?? [:]
-        types[payload.recordID] = payload.type.rawValue
-        UserDefaults.standard.set(types, forKey: "recordTypes")
-    }
-
-    /// Uploads a photo or recording once and adds its blob reference to the payload.
-    private func attachBlobs(_ payload: RecordPayload, relay: RelayClient) async throws -> RecordPayload {
-        switch payload {
-        case .photo(var d):
-            d.blob = try await blobRef(for: d.attachmentID, relay: relay)
-            return .photo(d)
-        case .story(var d):
-            if let a = d.audioID { d.audioBlob = try await blobRef(for: a, relay: relay) }
-            return .story(d)
-        case .document(var d):
-            d.blob = try await blobRef(for: d.attachmentID, relay: relay)
-            return .document(d)
-        default:
-            return payload
-        }
-    }
-
-    private func blobRef(for attachmentID: UUID, relay: RelayClient) async throws -> BlobRef? {
-        if let s = try? store.context.fetch(FetchDescriptor<SyncedBlob>(predicate: #Predicate { $0.attachmentID == attachmentID })).first {
-            return s.ref
-        }
-        guard let data = try? AttachmentStore.shared.load(attachmentID) else { return nil }
-        let (ref, sealed) = try BlobRef.seal(data)
-        try await relay.putBlob(sealed, id: ref.blobID)
-        store.context.insert(SyncedBlob(attachmentID: attachmentID, ref: ref))
-        return ref
     }
 
     // MARK: Keeper: inbox
 
     func refreshInbox() async {
         await run {
-            guard let link, link.role == .keeper, let manifest = manifest() else { return }
-            let relay = try client(link)
+            guard let link, link.role == .keeper else { return }
+            let (core, _) = try parts(link)
             let known = Set(((try? store.context.fetch(FetchDescriptor<SuggestionItem>())) ?? []).map(\.suggestionID))
             let names = Dictionary(store.members().map { ($0.memberID, $0.name) }, uniquingKeysWith: { a, _ in a })
-            for item in try await relay.inbox() where !known.contains(item.id) {
-                guard let s = try? Suggestion.open(item.sealed, suggestionID: item.id, manifest: manifest, me: identity) else {
-                    try? await relay.deleteSuggestion(item.id)
-                    continue
-                }
+            let result = try await KeeperSync(core: core).readInbox(known: known)
+            for s in result.new {
                 store.context.insert(SuggestionItem(suggestionID: s.suggestionID, isIncoming: true, authorMemberID: s.author,
                                                     authorName: names[s.author] ?? "A relative", payload: s.payload,
                                                     note: s.note, createdAt: s.createdAt))
             }
+            unopenedSuggestions = result.unopened
             try store.context.save()
         }
     }
 
-    /// Approves a suggestion, optionally as edited by the keeper, then publishes it.
-    func approve(_ item: SuggestionItem, payload edited: RecordPayload? = nil) async {
+    /// What the suggestion would change, for the inbox (CR-08).
+    func existing(for payload: RecordPayload) -> RecordPayload? {
+        let id = payload.recordID
+        return store.allPayloads().first { $0.recordID == id && $0.type == payload.type }
+    }
+
+    /// Approves a suggestion, optionally as edited by the keeper, keeping the keeper's choice of who sees it.
+    @discardableResult
+    func approve(_ item: SuggestionItem, payload edited: RecordPayload? = nil) async -> String? {
         await run {
-            guard let link, let manifest = manifest(), var payload = edited ?? item.payload else { return }
-            let relay = try client(link)
-            payload = try await importBlobs(payload, relay: relay)
+            guard let link, var payload = edited ?? item.payload else { return }
+            if [RecordType.member, .settings, .line].contains(payload.type) { return }
+            let (core, _) = try parts(link)
+            payload = try await core.importBlobs(payload)
+            if edited == nil { payload = SuggestionMerge.merge(payload, over: existing(for: payload)) }
             payload = Self.withSource(payload, name: item.authorName)
             store.apply(payload)
             item.status = .approved
-            try? await relay.deleteSuggestion(item.suggestionID)
-            try await publish(relay: relay, manifest: manifest)
+            try store.context.save()
+            try? await core.relay.deleteSuggestion(item.suggestionID)
+            try await keeperSync(core)
         }
     }
 
-    func decline(_ item: SuggestionItem) async {
+    @discardableResult
+    func decline(_ item: SuggestionItem) async -> String? {
         await run {
             guard let link else { return }
             item.status = .declined
-            try? await client(link).deleteSuggestion(item.suggestionID)
+            try? await RelayClient.make(familyID: link.familyID, identity: identity).deleteSuggestion(item.suggestionID)
         }
     }
 
@@ -354,143 +231,72 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    /// Downloads blobs referenced by a payload and seals them into this phone's attachment store.
-    private func importBlobs(_ payload: RecordPayload, relay: RelayClient) async throws -> RecordPayload {
-        switch payload {
-        case .photo(var d):
-            if let ref = d.blob { try await importBlob(ref, as: d.attachmentID, relay: relay); d.blob = nil }
-            return .photo(d)
-        case .story(var d):
-            if let ref = d.audioBlob, let a = d.audioID { try await importBlob(ref, as: a, relay: relay); d.audioBlob = nil }
-            return .story(d)
-        case .document(var d):
-            if let ref = d.blob { try await importBlob(ref, as: d.attachmentID, relay: relay); d.blob = nil }
-            return .document(d)
-        default:
-            return payload
-        }
-    }
-
-    private func importBlob(_ ref: BlobRef, as attachmentID: UUID, relay: RelayClient) async throws {
-        guard !AttachmentStore.shared.exists(attachmentID) else { return }
-        let data = try ref.open(try await relay.blob(ref.blobID))
-        _ = try AttachmentStore.shared.save(data, id: attachmentID)
-        if (try? store.context.fetch(FetchDescriptor<SyncedBlob>(predicate: #Predicate { $0.attachmentID == attachmentID })).first) == nil {
-            store.context.insert(SyncedBlob(attachmentID: attachmentID, ref: ref))
-        }
-    }
-
-    // MARK: Relative: join and pull
+    // MARK: Relative
 
     /// Sends the join request; the keeper's phone must then add this person.
-    func requestJoin(_ invite: Invite, name: String) async {
+    @discardableResult
+    func requestJoin(_ invite: Invite, name: String) async -> String? {
         await run {
             let relay = try RelayClient.make(familyID: invite.familyID, identity: identity)
             try await relay.postJoin(try JoinRequest.make(invite: invite, me: identity, name: name), inviteID: invite.inviteID)
-            if let old = link { store.context.delete(old) }
-            let link = FamilyLink(familyID: invite.familyID, pin: invite.pin, role: invite.role, scopes: invite.scopes)
-            store.context.insert(link)
+            if link != nil { leaveFamily() }
+            store.context.insert(FamilyLink(familyID: invite.familyID, pin: invite.pin, role: invite.role, scopes: invite.scopes))
             try store.context.save()
         }
     }
 
+    /// Six digits from the current keeper's key in the verified manifest, the same key the keeper's phone uses (CR-22).
+    /// Before this phone has the manifest, the founding keeper from the invite pin is the keeper.
     func safetyCode() -> String? {
-        guard let link, let first = chain(link).first,
-              let m = try? WireJSON.decode(Manifest.self, first.body), let keeper = m.member(first.by) else { return nil }
-        return JoinRequest.safetyCode(keeperSignPub: keeper.signPub, memberSignPub: identity.signPub)
+        guard let link else { return nil }
+        let chain = StoreLocal(store: store, link: link).chain
+        let keeper: Data?
+        if let m = manifest() { keeper = ManifestChain.keeperSignPub(m) }
+        else if let first = chain.first, let m = try? WireJSON.decode(Manifest.self, first.body),
+                m.member(first.by)?.signPub.sha256.hex == link.pin { keeper = m.member(first.by)?.signPub }
+        else { keeper = nil }
+        return keeper.map { JoinRequest.safetyCode(keeperSignPub: $0, memberSignPub: identity.signPub) }
     }
 
-    enum PullResult { case waiting, updated, removed }
+    /// Before the first manifest arrives, reads the chain so the safety code can be shown.
+    func fetchChainForSafetyCode() async {
+        guard let link, manifest() == nil, let p = try? parts(link) else { return }
+        _ = try? await p.0.refreshChain()
+        try? store.context.save()
+    }
+
+    enum PullResult { case waiting, updated, removed, failed }
 
     @discardableResult
     func pull() async -> PullResult {
-        var result = PullResult.waiting
+        var result = PullResult.failed
         await run {
             guard let link, link.role != .keeper else { return }
-            let relay = try client(link)
-            let fresh = try await relay.chain()
-            guard fresh.count >= chain(link).count else { throw WireError.rollback }
-            let manifest = try ManifestChain.verify(fresh, familyID: link.familyID, pin: link.pin)
-            link.chainData = try WireJSON.encode(fresh)
-            link.manifestVersion = manifest.version
-            guard let me = manifest.member(identity.memberID) else {
-                // Not added yet, or removed by the keeper.
-                if UserDefaults.standard.bool(forKey: "wasMember") { result = .removed }
-                return
-            }
-            UserDefaults.standard.set(true, forKey: "wasMember")
-            link.role = me.role
-            link.scopes = me.scopes
-            for grant in try await relay.myGrants() {
-                if let opened = try? ScopeGrant.open(grant, manifest: manifest, me: identity) {
-                    try ScopeKeyring.store(opened.2, scope: opened.0, epoch: opened.1)
+            let (core, _) = try parts(link)
+            switch try await MemberSync(core: core).pull() {
+            case .waiting: result = .waiting
+            case .removed: result = .removed
+            case .updated:
+                result = .updated
+                if let m = try? core.manifest(), let me = m.member(identity.memberID) {
+                    link.role = me.role
+                    link.scopes = me.scopes
+                    link.manifestVersion = m.version
                 }
             }
-            let known = Dictionary(syncRecords().map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-            var problems = 0
-            for scope in me.scopes where scope != .private {
-                var revs: [String: Int] = [:]
-                var payloads: [RecordPayload] = []
-                for object in try await relay.records(scope) {
-                    guard let opened = try? RecordEnvelope.open(object, manifest: manifest, keys: { s, e in
-                        ScopeKeyring.key(s, epoch: e)
-                    }), opened.0.scope == scope else { problems += 1; continue }
-                    let (env, payload) = opened
-                    revs[env.recordID] = env.rev
-                    let key = "\(scope.rawValue)/\(env.recordID)"
-                    if let prior = known[key], prior.rev > env.rev { problems += 1; continue }
-                    if let prior = known[key], prior.rev == env.rev { continue }
-                    if let prior = known[key] { prior.rev = env.rev } else {
-                        store.context.insert(SyncRecord(recordID: env.recordID, scope: scope, rev: env.rev, payloadHash: ""))
-                    }
-                    payloads.append(payload)
-                }
-                for p in payloads.sorted(by: { Self.applyOrder($0) < Self.applyOrder($1) }) {
-                    store.apply(try await importBlobs(p, relay: relay))
-                }
-                if let headObject = try await relay.head(scope) {
-                    let (head, contents) = try ScopeHead.open(headObject, manifest: manifest) { s, e in ScopeKeyring.key(s, epoch: e) }
-                    var seqs = headSeqs
-                    if head.seq < (seqs[scope.rawValue] ?? 0) || contents.digest != ScopeHead.digest(revs) { problems += 1 }
-                    seqs[scope.rawValue] = max(head.seq, seqs[scope.rawValue] ?? 0)
-                    headSeqs = seqs
-                }
-            }
-            try store.context.save()
-            result = .updated
-            if problems > 0 { throw SyncProblem.incomplete }
         }
         if result == .removed { leaveFamily() }
         return result
     }
 
-    enum SyncProblem: LocalizedError {
-        case incomplete
-        var errorDescription: String? { "Some family records couldn't be checked, so they weren't shown. Try again later." }
-    }
-
-    private static func applyOrder(_ p: RecordPayload) -> Int {
-        switch p.type {
-        case .settings, .line: return 0
-        case .person: return 1
-        case .member: return 2
-        default: return p.isDeletion ? 4 : 3
-        }
-    }
-
-    // MARK: Relative: suggest
-
-    func suggest(_ payload: RecordPayload, note: String) async {
+    /// Sends a suggestion to the keeper. Returns nil once it is on the relay; anything else is the reason it wasn't sent.
+    @discardableResult
+    func suggest(_ payload: RecordPayload, note: String) async -> String? {
         await run {
-            guard let link, link.role == .contributor, let manifest = manifest(), let keeper = manifest.keepers.first else {
-                throw WireError.notKeeper
-            }
-            let relay = try client(link)
-            let wire = try await attachBlobs(payload, relay: relay)
+            guard let link, link.role == .contributor else { throw WireError.notKeeper }
+            let (core, _) = try parts(link)
             let id = Data.random(16).hex
-            let s = Suggestion(familyID: link.familyID, suggestionID: id, recipients: [keeper.memberID],
-                               author: identity.memberID, payload: wire, note: note, createdAt: .now)
-            try await relay.postSuggestion(try Suggestion.seal(s, author: identity.signing, to: keeper), id: id)
+            try await MemberSync(core: core).suggest(payload, note: note, id: id)
             let item = SuggestionItem(suggestionID: id, isIncoming: false, authorMemberID: identity.memberID,
                                       authorName: "You", payload: payload, note: note)
             item.status = .sent
@@ -498,58 +304,105 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    /// Erases the shared copy and keys from this phone.
+    /// Erases the shared copy, keys and every piece of sharing state from this phone (CR-21).
     func leaveFamily() {
         store.eraseSharedCopy()
         ScopeKeyring.eraseAll()
-        UserDefaults.standard.removeObject(forKey: "headSeqs")
-        UserDefaults.standard.removeObject(forKey: "recordTypes")
-        UserDefaults.standard.removeObject(forKey: "wasMember")
+        for key in ["headSeqs", "recordTypes", "wasMember"] { UserDefaults.standard.removeObject(forKey: key) }
+        pendingWidening = []
+        unopenedSuggestions = 0
     }
 
-    /// Learns the relay's current revs (from routing fields) so new writes continue the sequence.
-    private func adoptRelayRevs(relay: RelayClient) async throws {
-        var mine = Dictionary(syncRecords().map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        for scope in Scope.initial {
-            for object in try await relay.records(scope) {
-                guard let env = try? WireJSON.decode(RecordEnvelope.self, object.body) else { continue }
-                let key = "\(scope.rawValue)/\(env.recordID)"
-                if let r = mine[key] { r.rev = max(r.rev, env.rev); r.payloadHash = "" } else {
-                    let r = SyncRecord(recordID: env.recordID, scope: scope, rev: env.rev, payloadHash: "")
-                    store.context.insert(r)
-                    mine[key] = r
-                }
-            }
+    /// The keeper removes the whole family from the family server (CR-26). This phone's own records stay.
+    @discardableResult
+    func deleteFromServer() async -> String? {
+        await run {
+            guard let link, link.role == .keeper else { return }
+            try await RelayClient.make(familyID: link.familyID, identity: identity).deleteFamily()
+            store.context.delete(link)
+            ScopeKeyring.eraseAll()
         }
-        try store.context.save()
     }
 
     // MARK: Keeper: recovery on a new phone
 
-    /// After restoring the backup on a new phone, the recovery key signs a manifest that replaces the old keeper
-    /// device, and every scope gets a new key (protocol 1.1, item 9).
-    func reclaimKeeper() async {
+    /// After restoring the backup on a new phone, and after the keeper agrees (it signs out the old phone): the
+    /// recovery key makes this phone the keeper with new keys, then anything the relay has that is newer than the
+    /// backup is merged in before publishing (protocol 1.1, item 9; CR-17, CR-18).
+    @discardableResult
+    func reclaimKeeper() async -> String? {
         await run {
-            guard let link, link.role == .keeper, let vault, var manifest = manifest() else { return }
-            var relay = try client(link)
-            let fresh = try await relay.chain()
-            manifest = try ManifestChain.verify(fresh, familyID: link.familyID, pin: link.pin)
-            link.chainData = try WireJSON.encode(fresh)
-            link.manifestVersion = manifest.version
-            guard manifest.member(identity.memberID) == nil else { return }
-            manifest.members.removeAll { $0.role == .keeper }
-            manifest.members.append(ManifestMember(memberID: identity.memberID, signPub: identity.signPub,
-                                                   agreePub: identity.agreePub, role: .keeper, scopes: Scope.initial))
-            for scope in Scope.initial {
-                manifest.epochs[scope.rawValue] = manifest.epoch(scope) + 1
-                try ScopeKeyring.store(SymmetricKey(size: .bits256), scope: scope, epoch: manifest.epoch(scope))
-            }
-            relay.signer = vault.recoverySigningKey
-            try await writeManifest(manifest, relay: relay, link: link, signer: vault.recoverySigningKey)
-            relay.signer = nil
-            try await grantAll(scopes: Scope.initial, manifest: manifest, relay: relay)
-            try await adoptRelayRevs(relay: relay)
-            try await publish(relay: relay, manifest: manifest)
+            guard let link, link.role == .keeper, let vault else { return }
+            let (core, _) = try parts(link)
+            let keeper = KeeperSync(core: core)
+            let m = try await core.refreshChain()
+            if m.member(identity.memberID) == nil { try await keeper.reclaim(recovery: vault.recoverySigningKey) }
+            _ = try await keeper.mergeFromRelay(try core.manifest())
+            try await keeperSync(core)
         }
+    }
+
+    /// Whether this phone, restored from a backup, still has to take over as keeper.
+    func needsReclaim() -> Bool {
+        guard let link, link.role == .keeper, let m = manifest() else { return false }
+        return m.member(identity.memberID) == nil
+    }
+}
+
+// MARK: Adapters
+
+/// Scope keys in the Keychain (ThisDeviceOnly).
+struct KeychainScopeKeys: ScopeKeyStore {
+    func key(_ scope: Scope, epoch: Int) -> SymmetricKey? { ScopeKeyring.key(scope, epoch: epoch) }
+    func store(_ key: SymmetricKey, scope: Scope, epoch: Int) throws { try ScopeKeyring.store(key, scope: scope, epoch: epoch) }
+    func remove(scope: Scope) { ScopeKeyring.remove(scope: scope) }
+}
+
+/// The app's store and family link as sharing sees them.
+@MainActor
+final class StoreLocal: SharingLocal {
+    let store: FamilyStore
+    let link: FamilyLink
+
+    init(store: FamilyStore, link: FamilyLink) { self.store = store; self.link = link }
+
+    var sharing: SharingState {
+        get { (try? WireJSON.decode(SharingState.self, link.stateData)) ?? SharingState() }
+        set { link.stateData = (try? WireJSON.encode(newValue)) ?? link.stateData }
+    }
+
+    var chain: [SignedObject] {
+        get { (try? WireJSON.decode([SignedObject].self, link.chainData)) ?? [] }
+        set {
+            link.chainData = (try? WireJSON.encode(newValue)) ?? link.chainData
+            link.manifestVersion = newValue.count
+        }
+    }
+
+    func save() throws { try store.context.save() }
+
+    func localPayloads() -> [RecordPayload] { store.allPayloads() }
+    func scope(for payload: RecordPayload) -> Scope { store.policy.scope(for: payload) }
+    func localMembers() -> [MemberData] {
+        store.members().map { MemberData(memberID: $0.memberID, name: $0.name, role: $0.role, scopes: $0.scopes, personID: $0.personID) }
+    }
+    func localLines() -> [LineData] { store.lines() }
+    func retiredLines() -> [Side] {
+        (UserDefaults.standard.stringArray(forKey: "retiredLines") ?? []).compactMap(Side.init(rawValue:))
+    }
+
+    func blobRef(for attachmentID: UUID) -> BlobRef? {
+        (try? store.context.fetch(FetchDescriptor<SyncedBlob>(predicate: #Predicate { $0.attachmentID == attachmentID })).first)?.ref
+    }
+    func attachment(_ id: UUID) -> Data? { try? AttachmentStore.shared.load(id) }
+    func remember(_ ref: BlobRef, for attachmentID: UUID) { store.context.insert(SyncedBlob(attachmentID: attachmentID, ref: ref)) }
+    func hasAttachment(_ id: UUID) -> Bool { AttachmentStore.shared.exists(id) }
+    func saveAttachment(_ data: Data, id: UUID) throws { _ = try AttachmentStore.shared.save(data, id: id) }
+
+    func apply(_ payload: RecordPayload) { store.apply(payload) }
+    func hasRecord(_ payload: RecordPayload) -> Bool {
+        if case .line(let d) = payload { return store.line(d.id) != nil }
+        let id = payload.recordID, type = payload.type
+        return store.allPayloads().contains { $0.recordID == id && $0.type == type }
     }
 }

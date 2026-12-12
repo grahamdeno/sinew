@@ -92,6 +92,25 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(policy.scope(for: .relationship(RelationshipData(fromID: mom.id, toID: me.id, kind: .parent))), .sideA)
     }
 
+    /// CR-06: nobody tagged means only the keeper. CR-07: no birth year, or under 19 by year, counts as a minor.
+    func testUntaggedItemsAndMinorsStayPrivate() {
+        let policy = ScopePolicy(people: people, currentYear: 2026)
+        XCTAssertEqual(policy.scope(for: .story(StoryData())), .private)
+        XCTAssertEqual(policy.scope(for: .photo(PhotoData())), .private)
+        XCTAssertEqual(policy.scope(for: .document(DocumentData())), .private)
+        var cousin = PersonData(givenName: "Cousin", side: .sideA)
+        cousin.id = UUID()
+        var eighteen = PersonData(givenName: "Eighteen", birthYear: 2008, side: .sideA)
+        eighteen.id = UUID()
+        var nineteen = PersonData(givenName: "Nineteen", birthYear: 2007, side: .sideA)
+        nineteen.id = UUID()
+        let p = ScopePolicy(people: people + [cousin, eighteen, nineteen], currentYear: 2026)
+        XCTAssertTrue(p.isMinor(cousin))
+        XCTAssertEqual(p.scope(for: .condition(ConditionData(personID: cousin.id))), .private)
+        XCTAssertEqual(p.scope(for: .condition(ConditionData(personID: eighteen.id))), .private)
+        XCTAssertEqual(p.scope(for: .condition(ConditionData(personID: nineteen.id))), .sideA)
+    }
+
     func testBrotherCannotReadWifeSide() {
         // Graham's requirement: his brothers don't see his wife's family. A brother given core + side A/B of
         // Graham's parents can never be given the private scope.

@@ -34,9 +34,11 @@ enum BackupService {
     }
 
     enum BackupError: LocalizedError {
-        case notABackup, wrongCode, newerVersion
+        case notABackup, wrongCode, newerVersion, unreadableFiles(Int)
         var errorDescription: String? {
             switch self {
+            case .unreadableFiles(let n):
+                return "\(n) \(n == 1 ? "photo or recording" : "photos or recordings") couldn't be read, so no backup was made. Try again; if it keeps happening, remove or re-add that item."
             case .newerVersion: return "This backup was made by a newer version of Sinew. Update the app, then try again."
             case .notABackup: return "This file isn't a Sinew backup."
             case .wrongCode: return "That recovery code doesn't open this backup. Check each group of four."
@@ -46,11 +48,16 @@ enum BackupService {
 
     static func make(store: FamilyStore, vault: VaultKeys) throws -> Data {
         var attachments: [String: Data] = [:]
-        for p in store.photos() { if let d = try? AttachmentStore.shared.load(p.attachmentID) { attachments[p.attachmentID.uuidString] = d } }
-        for d in store.documents() { if let data = try? AttachmentStore.shared.load(d.attachmentID) { attachments[d.attachmentID.uuidString] = data } }
-        for s in store.stories() {
-            if let a = s.audioID, let d = try? AttachmentStore.shared.load(a) { attachments[a.uuidString] = d }
+        var unreadable = 0
+        // A file that can't be read stops the backup instead of being left out without a word (CR-29).
+        func add(_ id: UUID) {
+            guard AttachmentStore.shared.exists(id) else { return }
+            if let d = try? AttachmentStore.shared.load(id) { attachments[id.uuidString] = d } else { unreadable += 1 }
         }
+        for p in store.photos() { add(p.attachmentID) }
+        for d in store.documents() { add(d.attachmentID) }
+        for s in store.stories() { if let a = s.audioID { add(a) } }
+        if unreadable > 0 { throw BackupError.unreadableFiles(unreadable) }
         let link = store.link().map {
             LinkData(familyID: $0.familyID, pin: $0.pin, role: $0.role, scopes: $0.scopes, chain: $0.chainData,
                      manifestVersion: $0.manifestVersion)

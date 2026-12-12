@@ -40,7 +40,7 @@ nothing. If you find a trigger that isn't listed, stop and add it.
 - **Privacy, enforced by `scripts/privacy_guard.py` in CI:** only `App/Sinew/Sync/RelayClient.swift` touches the
   network; no analytics, ads or crash SDKs; no iCloud or CloudKit (guideline 5.1.3(ii)); Keychain items are
   ThisDeviceOnly; files use complete file protection.
-- **Sharing follows `docs/sharing-protocol.md` version 1.2** (family lines; the app side is built, the relay and sync parts are due before sharing is switched on). Any change to keys, envelopes, signatures or the relay's
+- **Sharing follows `docs/sharing-protocol.md` version 1.2** (family lines; app, sync and relay are built; the rules live in `App/Sinew/Sharing/SyncCore.swift` and `relay/src/room.ts`, tested end to end against `App/SinewTests/MemoryRelay.swift`). Any change to keys, envelopes, signatures or the relay's
   rules needs Fable's review first, and the shared vectors (`relay/test/vectors.json`) must pass on both sides.
 - **Health wording never diagnoses** (guideline 1.4.1): patterns need at least two blood relatives and end with
   "worth mentioning to your doctor".
