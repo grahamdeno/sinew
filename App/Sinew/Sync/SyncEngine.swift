@@ -13,6 +13,12 @@ final class SyncEngine: ObservableObject {
     @Published private(set) var pendingWidening: [KeeperSync.Widening] = []
     /// Suggestions on the relay that this phone couldn't open (CR-20).
     @Published private(set) var unopenedSuggestions = 0
+    /// Records on the relay this phone can't open, after a restore from an older backup (SR-02).
+    @Published private(set) var unreadableRecords = 0
+    /// What the last restore merge did, shown once on the sharing screen (SR-03).
+    @Published var lastMerge: KeeperSync.MergeResult?
+    /// After a removal or a line change, an older backup can't open newer records: suggest a fresh one (SR-02).
+    @Published var backupSuggested = false
 
     let store: FamilyStore
     let identity: DeviceIdentity
@@ -69,7 +75,8 @@ final class SyncEngine: ObservableObject {
     @discardableResult
     func createFamily() async -> String? {
         await run {
-            guard link == nil, let vault else { return }
+            guard link == nil else { return }
+            guard let vault else { throw SyncFailure.missingKey }
             let familyID = Data.random(16).hex
             let link = FamilyLink(familyID: familyID, pin: identity.signPub.sha256.hex, role: .keeper, scopes: Scope.initial)
             store.context.insert(link)
@@ -88,6 +95,7 @@ final class SyncEngine: ObservableObject {
     private func keeperSync(_ core: SyncCore) async throws {
         let report = try await KeeperSync(core: core).sync()
         pendingWidening = report.waitingForConfirmation
+        unreadableRecords = report.unreadable
         if let link, let m = try? core.manifest() {
             link.manifestVersion = m.version
             link.scopes = m.member(identity.memberID)?.scopes ?? link.scopes
@@ -164,9 +172,32 @@ final class SyncEngine: ObservableObject {
     func remove(memberID: String) async -> String? {
         await run {
             guard let link, link.role == .keeper else { return }
+            let (core, local) = try parts(link)
+            // Saved as a removal first, so an interrupted one finishes on the next sync (CR-16, SR-01).
+            if !local.sharing.pendingRemovals.contains(memberID) { local.sharing.pendingRemovals.append(memberID) }
             store.delete(type: .member, recordID: "member-\(memberID)")
-            try await keeperSync(try parts(link).0)
+            try local.save()
+            backupSuggested = true
+            try await keeperSync(core)
         }
+    }
+
+    /// The keeper agrees to replace records this phone can't open with deletions, so relatives can read again (SR-02).
+    @discardableResult
+    func dropUnreadable() async -> String? {
+        await run {
+            guard let link, link.role == .keeper else { return }
+            let (core, local) = try parts(link)
+            local.sharing.dropUnreadable = true
+            try local.save()
+            try await keeperSync(core)
+        }
+    }
+
+    /// Members whose removal hasn't reached the family server yet (SR-23).
+    var pendingRemovals: [String] {
+        guard let link else { return [] }
+        return StoreLocal(store: store, link: link).sharing.pendingRemovals
     }
 
     // MARK: Keeper: inbox
@@ -337,7 +368,7 @@ final class SyncEngine: ObservableObject {
             let keeper = KeeperSync(core: core)
             let m = try await core.refreshChain()
             if m.member(identity.memberID) == nil { try await keeper.reclaim(recovery: vault.recoverySigningKey) }
-            _ = try await keeper.mergeFromRelay(try core.manifest())
+            lastMerge = try await keeper.mergeFromRelay(try core.manifest())
             try await keeperSync(core)
         }
     }
@@ -400,6 +431,9 @@ final class StoreLocal: SharingLocal {
     func saveAttachment(_ data: Data, id: UUID) throws { _ = try AttachmentStore.shared.save(data, id: id) }
 
     func apply(_ payload: RecordPayload) { store.apply(payload) }
+    func removeLine(_ side: Side) {
+        if let l = store.line(side) { store.context.delete(l) }
+    }
     func hasRecord(_ payload: RecordPayload) -> Bool {
         if case .line(let d) = payload { return store.line(d.id) != nil }
         let id = payload.recordID, type = payload.type

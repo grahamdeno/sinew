@@ -112,6 +112,12 @@ enum BackupService {
             let link = FamilyLink(familyID: l.familyID, pin: l.pin, role: l.role, scopes: l.scopes)
             link.chainData = l.chain
             link.manifestVersion = l.manifestVersion
+            if l.role == .keeper {
+                // Nothing is shared from a restored copy until the family server's newer records are merged in (SR-01).
+                var state = SharingState()
+                state.restoredNeedsMerge = true
+                link.stateData = (try? WireJSON.encode(state)) ?? Data()
+            }
             store.context.insert(link)
             try store.context.save()
         }

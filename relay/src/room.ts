@@ -280,7 +280,7 @@ export class FamilyRoom {
       case "family": {
         // Keeper-signed removal of the whole family from the server (CR-26).
         if (m === "DELETE" && !a) {
-          if (!isKeeper && who.role !== "recovery") throw new HttpError(403, "Only the keeper can delete the family");
+          if (!isKeeper) throw new HttpError(403, "Only the keeper can delete the family");
           for (const k of await this.blobs.list(this.key("blobs") + "/")) await this.blobs.delete(k);
           for (const k of await this.meta.list("")) await this.meta.delete(k);
           await this.settings.unregisterFamily?.(this.familyID);
@@ -318,7 +318,7 @@ export class FamilyRoom {
         }
         if (m === "GET" && b === "revs") {
           // Routing fields only (record ID and rev), so a keeper's phone can catch up after a lost reply (CR-15).
-          if (!isKeeper && who.role !== "recovery") throw new HttpError(403, "Only the keeper");
+          if (!isKeeper) throw new HttpError(403, "Only the keeper");
           const out: Record<string, number> = {};
           for (const k of await this.meta.list(`rev/${a}/`)) out[k.split("/")[2]] = (await this.meta.get<number>(k)) ?? 0;
           return json(out);
@@ -457,6 +457,7 @@ export class FamilyRoom {
   private async checkRecord(manifest: Manifest, scope: string, recordID: string, rev: number, object: SignedObject,
                             signer: ManifestMember | undefined): Promise<{ id: string; rev: number; raw: string }> {
     if (!RECORD_ID.test(recordID)) throw new HttpError(400, "Bad record ID");
+    if (object.body.length + object.sig.length > 1_400_000) throw new HttpError(413, "This item is too large to share.");
     const env = await this.verifyObject(object, signer);
     if (env.familyID !== this.familyID || env.scope !== scope || env.recordID !== recordID || env.rev !== rev || !Number.isInteger(rev)) {
       throw new HttpError(400, "Record doesn't match its path");
@@ -488,7 +489,7 @@ export class FamilyRoom {
     const live = scopes.filter((s) => isLine(s) && !next.retired.includes(s));
     if (live.length > MAX_LIVE_LINES) throw new HttpError(400, "A family can have up to 12 lines");
     for (const mem of next.members) {
-      if (!Array.isArray(mem.scopes)) throw new HttpError(400, "Bad member entry");
+      if (!Array.isArray(mem.scopes) || !["keeper", "contributor", "viewer"].includes(mem.role)) throw new HttpError(400, "Bad member entry");
       for (const s of mem.scopes) {
         if (next.epochs[s] === undefined || next.retired.includes(s)) throw new HttpError(400, "Member holds a scope that doesn't exist");
         if (s === "private" && mem.role !== "keeper") throw new HttpError(400, "Only the keeper holds the private scope");
@@ -544,14 +545,16 @@ export class FamilyRoom {
       for (const s of STARTING_SCOPES) if (next.epochs[s] !== 1) throw new HttpError(400, "A new family starts at epoch 1");
       if (Object.keys(next.epochs).length !== STARTING_SCOPES.length || next.retired.length) throw new HttpError(400, "A new family starts with two lines");
       const founder = next.members.find((x) => x.memberID === object.by && x.role === "keeper");
-      await this.authenticate(req, next, founder);
-      await this.verifyObject(object, founder);
+      if (!founder) throw new HttpError(403, "Signed by someone else");
+      // The allow list is checked before anything is written, so strangers can't fill objects (SR-10).
       const allowed = this.settings.allowedKeepers ?? [];
       if (allowed.length) {
-        if (!allowed.includes(hex(await sha256(unb64(founder!.signPub))))) throw new HttpError(403, "New families are limited during testing.");
+        if (!allowed.includes(hex(await sha256(unb64(founder.signPub))))) throw new HttpError(403, "New families are limited during testing.");
       } else if ((await this.settings.countFamilies()) >= this.settings.maxFamilies) {
         throw new HttpError(403, "New families are limited during testing.");
       }
+      await this.authenticate(req, next, founder);
+      await this.verifyObject(object, founder);
       await this.settings.registerFamily(this.familyID);
     } else {
       if (!cur) throw new HttpError(404, "No such family");

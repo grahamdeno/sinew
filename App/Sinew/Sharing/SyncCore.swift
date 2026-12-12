@@ -86,6 +86,14 @@ struct SharingState: Codable, Equatable {
     var pendingMembers: [ManifestMember] = []
     /// Keeper: record keys whose wider audience the keeper has confirmed, to the scope confirmed (protocol 1.2, item 3).
     var confirmedWidening: [String: String] = [:]
+    /// Keeper: members the keeper chose to remove; a member is never dropped just because this phone lacks their
+    /// record (SR-01).
+    var pendingRemovals: [String] = []
+    /// Keeper: set when this phone was restored from a backup; nothing is published until the relay's newer records
+    /// have been merged in (SR-01).
+    var restoredNeedsMerge = false
+    /// Keeper: the keeper agreed to replace records this phone can't open with deletions (SR-02).
+    var dropUnreadable = false
     var seen: [String: Seen] = [:]
     var seenSeq: [String: Int] = [:]
     var wasMember = false
@@ -103,6 +111,7 @@ struct SharingState: Codable, Equatable {
     // Missing fields decode to their defaults, so later builds can add state without losing it (CR-29).
     enum CodingKeys: String, CodingKey {
         case published, heads, granted, pendingMembers, confirmedWidening, seen, seenSeq, wasMember, unopenedSuggestions
+        case pendingRemovals, restoredNeedsMerge, dropUnreadable
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -115,6 +124,9 @@ struct SharingState: Codable, Equatable {
         seenSeq = try c.decodeIfPresent([String: Int].self, forKey: .seenSeq) ?? [:]
         wasMember = try c.decodeIfPresent(Bool.self, forKey: .wasMember) ?? false
         unopenedSuggestions = try c.decodeIfPresent(Int.self, forKey: .unopenedSuggestions) ?? 0
+        pendingRemovals = try c.decodeIfPresent([String].self, forKey: .pendingRemovals) ?? []
+        restoredNeedsMerge = try c.decodeIfPresent(Bool.self, forKey: .restoredNeedsMerge) ?? false
+        dropUnreadable = try c.decodeIfPresent(Bool.self, forKey: .dropUnreadable) ?? false
     }
 }
 
@@ -143,6 +155,8 @@ protocol SharingLocal: AnyObject {
 
     // Relative (and the keeper after a restore)
     func apply(_ payload: RecordPayload)
+    /// Removes a family line's name from this phone (a line is never deleted by a record).
+    func removeLine(_ side: Side)
     /// Whether this phone already holds that record (for a line, that line).
     func hasRecord(_ payload: RecordPayload) -> Bool
 }
@@ -152,12 +166,14 @@ enum SyncFailure: LocalizedError, Equatable {
     case tooManyLines
     case missingKey
     case notKeeperAnyMore
+    case needsTakeOver
     var errorDescription: String? {
         switch self {
         case .incomplete: return "Some family records couldn't be checked, so they weren't shown. Try again later."
         case .tooManyLines: return "A family can have up to 12 lines."
         case .missingKey: return "This iPhone is missing a key it needs. Restore from your backup, then try again."
         case .notKeeperAnyMore: return "Another iPhone is now the keeper of this family."
+        case .needsTakeOver: return "This iPhone was restored from a backup. Make it the keeper on the Family sharing screen to share again."
         }
     }
 }
@@ -264,6 +280,8 @@ struct KeeperSync {
 
     struct Report: Equatable {
         var written = 0
+        /// Records on the relay this phone can't open (made after the backup it was restored from; SR-02).
+        var unreadable = 0
         /// Items held back until the keeper confirms a wider audience (protocol 1.2, item 3).
         var waitingForConfirmation: [Widening] = []
     }
@@ -282,12 +300,18 @@ struct KeeperSync {
     @discardableResult
     func sync() async throws -> Report {
         var manifest = try await core.refreshChain()
+        if local.sharing.restoredNeedsMerge {
+            // After a restore nothing is written until the relay's newer records are on this phone (SR-01).
+            guard manifest.member(me.memberID)?.role == .keeper else { throw SyncFailure.needsTakeOver }
+            _ = try await mergeFromRelay(manifest)
+        }
         guard manifest.member(me.memberID)?.role == .keeper else { throw SyncFailure.notKeeperAnyMore }
         manifest = try await reconcileManifest(manifest)
         try await sendGrants(manifest)
         var report = try await publish(manifest, retry: true)
         try await publishHeads(manifest)
-        report.written += 0
+        report.unreadable = local.sharing.published.values.filter { $0.hash == SharingState.Published.unknown && !$0.deleted }.count
+        if report.unreadable == 0 && local.sharing.dropUnreadable { local.sharing.dropUnreadable = false; try local.save() }
         return report
     }
 
@@ -319,10 +343,17 @@ struct KeeperSync {
                 var k = m
                 k.scopes = next.liveScopes
                 members.append(k)
+            } else if local.sharing.pendingRemovals.contains(m.memberID) {
+                continue
             } else if let w = wanted[m.memberID], w.role != .keeper {
                 var x = m
                 x.role = w.role
                 x.scopes = scopes(w.scopes)
+                members.append(x)
+            } else {
+                // No record on this phone (an older backup, say): keep them as they are (SR-01).
+                var x = m
+                x.scopes = scopes(m.scopes)
                 members.append(x)
             }
         }
@@ -358,6 +389,7 @@ struct KeeperSync {
             let desired = try desiredManifest(from: cur)
             var state = local.sharing
             state.pendingMembers.removeAll { p in cur.member(p.memberID) != nil }
+            state.pendingRemovals.removeAll { id in cur.member(id) == nil }
             local.sharing = state
             if Self.same(desired, cur) { try local.save(); return cur }
             // A key for every new epoch before the manifest names it; kept if the write fails, so a retry reuses it.
@@ -369,6 +401,7 @@ struct KeeperSync {
                 try await write(desired, after: cur)
                 var state = local.sharing
                 state.pendingMembers.removeAll { p in desired.member(p.memberID) != nil }
+                state.pendingRemovals.removeAll { id in desired.member(id) == nil }
                 local.sharing = state
                 try local.save()
                 return try core.manifest()
@@ -474,7 +507,8 @@ struct KeeperSync {
         // Gone from this phone, or moved: a deletion where it was. Deletion markers are sealed again after a new key.
         for (k, prior) in state.published.sorted(by: { $0.key < $1.key }) where wanted[k] == nil && !held.contains(k) {
             guard let (scope, id) = SharingState.split(k), manifest.isLive(scope), let epoch = manifest.epoch(scope) else { continue }
-            if prior.hash == SharingState.Published.unknown { continue }   // never delete what this phone couldn't read
+            // Never delete what this phone couldn't read, unless the keeper agreed (SR-02).
+            if prior.hash == SharingState.Published.unknown && !(state.dropUnreadable && !prior.deleted) { continue }
             if prior.deleted && prior.epoch == epoch { continue }
             if prior.type == .line { continue }   // a line record is never deleted (protocol 1.2, item 4)
             let rev = prior.rev + 1
@@ -509,10 +543,14 @@ struct KeeperSync {
                     try await relay.putRecords(items, scope: scope)
                 } catch let e as RelayError where e.isConflict && retry {
                     // The relay already has newer revs (a lost reply, or a restore): adopt them and plan again (CR-15).
-                    try await adoptRevs(scope)
+                    for s in manifest.liveScopes { try await adoptRevs(s) }
                     return try await publish(manifest, retry: false)
                 }
-                for w in chunk { local.sharing.published[SharingState.key(scope, w.recordID)] = w.state }
+                for w in chunk {
+                    let k = SharingState.key(scope, w.recordID)
+                    local.sharing.published[k] = w.state
+                    local.sharing.confirmedWidening[k] = nil   // one confirmation covers one move (SR-06)
+                }
                 report.written += chunk.count
                 try local.save()
             }
@@ -528,7 +566,8 @@ struct KeeperSync {
                 if p.rev < rev { p.rev = rev; p.hash = "" }
                 local.sharing.published[k] = p
             } else {
-                local.sharing.published[k] = .init(rev: rev, hash: "", type: .person, epoch: 0, deleted: false)
+                // Unknown to this phone: never turned into a deletion (SR-01); rewritten if this phone holds it.
+                local.sharing.published[k] = .init(rev: rev, hash: SharingState.Published.unknown, type: .person, epoch: 0, deleted: false)
             }
         }
         try local.save()
@@ -591,10 +630,14 @@ struct KeeperSync {
         try local.save()
     }
 
-    /// After a restore on a new phone: read what the relay holds with the restored keys and merge anything newer
-    /// than the backup into this phone first, so nothing added since the backup is deleted (CR-17, CR-18).
-    func mergeFromRelay(_ manifest: Manifest) async throws -> Int {
-        var merged = 0
+    struct MergeResult: Equatable { var added = 0; var replaced = 0; var removed = 0; var unreadable = 0 }
+
+    /// After a restore: everything the relay holds that this phone can open replaces the backup's copy, and the
+    /// relay's deletions are applied, so nothing added, changed or removed since the backup is undone (CR-17, SR-01,
+    /// SR-03). File references are kept, so nothing is uploaded again (SR-04). Safe to repeat; publishing waits for it.
+    @discardableResult
+    func mergeFromRelay(_ manifest: Manifest) async throws -> MergeResult {
+        var result = MergeResult()
         // Records still carry the old keeper's signature until they are sealed again; accept any keeper the verified
         // chain has had, for reading only.
         var readable = manifest
@@ -602,34 +645,43 @@ struct KeeperSync {
             guard let m = try? WireJSON.decode(Manifest.self, o.body) else { continue }
             for k in m.keepers where readable.member(k.memberID) == nil { readable.members.append(k) }
         }
-        var payloads: [(String, RecordPayload, SharingState.Published)] = []
+        var opened: [(String, Scope, RecordEnvelope, RecordPayload)] = []
         for scope in manifest.liveScopes {
             for object in try await relay.records(scope) {
                 guard let env = try? WireJSON.decode(RecordEnvelope.self, object.body), env.scope == scope else { continue }
                 let k = SharingState.key(scope, env.recordID)
-                if let p = local.sharing.published[k], p.rev >= env.rev, p.hash != "" { continue }
-                if let (_, payload) = try? RecordEnvelope.open(object, manifest: readable, keys: { s, e in keys.key(s, epoch: e) }) {
-                    let hash = payload.isDeletion ? "" : try WireJSON.encode(payload).sha256.hex
-                    payloads.append((k, payload, .init(rev: env.rev, hash: hash, type: payload.type, epoch: env.epoch,
-                                                       deleted: payload.isDeletion)))
+                if let p = local.sharing.published[k], p.rev >= env.rev, p.hash != "", p.hash != SharingState.Published.unknown { continue }
+                if let (e, payload) = try? RecordEnvelope.open(object, manifest: readable, keys: { s, e in keys.key(s, epoch: e) }) {
+                    opened.append((k, scope, e, payload))
                 } else {
                     local.sharing.published[k] = .init(rev: env.rev, hash: SharingState.Published.unknown, type: .person,
                                                        epoch: env.epoch, deleted: false)
+                    result.unreadable += 1
                 }
             }
         }
-        for (k, payload, state) in payloads.sorted(by: { SyncCore.applyOrder($0.1) < SyncCore.applyOrder($1.1) }) {
-            if !payload.isDeletion && !local.hasRecord(payload) {
+        // A deletion that is really a move (the record is live in another scope) is not applied.
+        var liveIn: [String: Set<Scope>] = [:]
+        for (_, scope, e, p) in opened where !p.isDeletion { liveIn[e.recordID, default: []].insert(scope) }
+        for (k, scope, env, payload) in opened.sorted(by: { SyncCore.applyOrder($0.3) < SyncCore.applyOrder($1.3) }) {
+            if payload.isDeletion {
+                if liveIn[env.recordID, default: []].subtracting([scope]).isEmpty, local.hasRecord(payload) {
+                    local.apply(payload)
+                    result.removed += 1
+                }
+            } else {
+                let existed = local.hasRecord(payload)
                 local.apply(try await core.importBlobs(payload))
-                merged += 1
+                if existed { result.replaced += 1 } else { result.added += 1 }
             }
-            var s = state
-            // Content this phone now has differently is rewritten by the next publish.
-            if !payload.isDeletion { s.hash = "" }
-            local.sharing.published[k] = s
+            let hash = payload.isDeletion ? "" : try WireJSON.encode(payload).sha256.hex
+            local.sharing.published[k] = .init(rev: env.rev, hash: hash, type: payload.type, epoch: env.epoch,
+                                               deleted: payload.isDeletion)
+            try local.save()
         }
+        local.sharing.restoredNeedsMerge = false
         try local.save()
-        return merged
+        return result
     }
 
     /// The recovery key replaces the old keeper device with this one; every live scope moves to a new key
@@ -757,12 +809,11 @@ struct MemberSync {
 
         for (k, env, p) in todo.sorted(by: { SyncCore.applyOrder($0.2) < SyncCore.applyOrder($1.2) }) {
             if p.isDeletion {
+                // While any scope this phone reads failed its check, deletions wait: the record may have moved there
+                // (SR-05). Not marked seen, so the next clean pull applies them.
+                if !failedScopes.isEmpty { continue }
                 let elsewhere = liveIn[env.recordID, default: []].subtracting([env.scope])
-                let maybeElsewhere = local.sharing.seen.contains { key, seen in
-                    guard let (s, id) = SharingState.split(key) else { return false }
-                    return id == env.recordID && s != env.scope && failedScopes.contains(s) && !seen.deleted
-                }
-                if elsewhere.isEmpty && !maybeElsewhere { local.apply(p) }
+                if elsewhere.isEmpty { local.apply(p) }
             } else {
                 local.apply(try await core.importBlobs(p))
             }
@@ -770,14 +821,20 @@ struct MemberSync {
             local.sharing.seen[k] = .init(rev: env.rev, type: p.type, deleted: p.isDeletion)
             try local.save()
         }
-        for (k, seen) in dropped {
-            local.sharing.seen[k] = nil
-            guard let (s, id) = SharingState.split(k), !seen.deleted else { continue }
-            let stillLive = liveIn[id] != nil || local.sharing.seen.contains { key, x in
-                SharingState.split(key).map { $0.1 == id && $0.0 != s && !x.deleted } ?? false
+        if failedScopes.isEmpty {
+            for (k, seen) in dropped {
+                local.sharing.seen[k] = nil
+                guard let (s, id) = SharingState.split(k) else { continue }
+                if seen.type == .line, let side = s.line { local.removeLine(side) }   // protocol 1.2, item 6 (SR-21)
+                guard !seen.deleted, seen.type != .line else { continue }
+                let stillLive = liveIn[id] != nil || local.sharing.seen.contains { key, x in
+                    SharingState.split(key).map { $0.1 == id && $0.0 != s && !x.deleted } ?? false
+                }
+                if !stillLive { local.apply(.deletion(type: seen.type, recordID: id)) }
             }
-            if !stillLive { local.apply(.deletion(type: seen.type, recordID: id)) }
-            if !manifest.isLive(s) { keys.remove(scope: s) }
+            for (k, _) in dropped {
+                if let (s, _) = SharingState.split(k), !manifest.isLive(s) { keys.remove(scope: s) }
+            }
         }
         for a in accepted { if let seq = a.seq { local.sharing.seenSeq[a.scope.rawValue] = seq } }
         for s in local.sharing.seenSeq.keys where !readable.contains(where: { $0.rawValue == s }) { local.sharing.seenSeq[s] = nil }

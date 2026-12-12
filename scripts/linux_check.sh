@@ -12,6 +12,8 @@ for f in $FILES; do sed 's/^import CryptoKit$/import Crypto/' "$ROOT/App/Sinew/$
 for f in "$ROOT"/App/SinewTests/{CryptoTests,SharingTests,LogicTests,VectorTests,FamilyBuilderTests,MemoryRelay,SyncCoreTests}.swift; do
   sed 's/^import CryptoKit$/import Crypto/' "$f" > "$WORK/Tests/SinewTests/$(basename "$f")"
 done
+# The shared vectors, where VectorTests looks for them, so the iOS side is checked here too (SR-13).
+mkdir -p "$WORK/relay/test" && cp "$ROOT/relay/test/vectors.json" "$WORK/relay/test/vectors.json"
 cat > "$WORK/Sources/Sinew/LinuxShim.swift" <<'SWIFT'
 import Foundation
 let kSecRandomDefault: Int? = nil

@@ -181,6 +181,7 @@ test("family creation is limited", async () => {
   const listed = setup(0, [hex(await sha256(keeper.pub))]);
   const m1o = { ...m1, members: [member(other, "keeper", ["core"])] };
   assert.equal((await call(listed.room, other, "PUT", "/manifest/1", await signed(other, m1o))).status, 403);
+  assert.equal(listed.meta.map.size, 0, "nothing written before the allow list (SR-10)");
   assert.equal((await call(listed.room, keeper, "PUT", "/manifest/1", await signed(keeper, m1))).status, 200);
 });
 
@@ -280,8 +281,9 @@ test("1.2: a retired line is emptied and never comes back", async () => {
   assert.equal(await step(f, (m) => { m.members[1].scopes.push(LINE); return m; }), 400, "member holds a retired line");
 });
 
-test("1.2: only the keeper holds private and every member holds core", async () => {
+test("1.2: only the keeper holds private and every member holds core; roles are checked", async () => {
   const f = await family();
+  assert.equal(await step(f, (m) => { m.members[1].role = "recovery"; return m; }), 400, "SR-10");
   assert.equal(await step(f, (m) => { m.members[1].scopes.push("private"); return m; }), 400);
   assert.equal(await step(f, (m) => { m.members[1].scopes = ["sideA"]; m.epochs.core = 2; return m; }), 400);
 });
@@ -318,6 +320,7 @@ test("batch: all or nothing, keeper only, at most 200", async () => {
   assert.equal((await call(f.room, f.keeper, "POST", "/records/sideA/batch", [await item("a", 1), await item("b", 1)])).status, 200);
   assert.deepEqual((await call(f.room, f.keeper, "GET", "/records/sideA/revs")).json(), { a: 1, b: 1 });
   assert.equal((await call(f.room, f.relative, "GET", "/records/sideA/revs")).status, 403);
+  assert.equal((await call(f.room, f.recovery, "GET", "/records/sideA/revs")).status, 403, "recovery only replaces the keeper (SR-09)");
   assert.equal((await call(f.room, f.relative, "POST", "/records/sideA/batch", [])).status, 403);
   const many = Array.from({ length: 201 }, () => ({}));
   assert.equal((await call(f.room, f.keeper, "POST", "/records/sideA/batch", many)).status, 400);
@@ -335,6 +338,7 @@ test("blob delete frees storage; family delete removes everything", async () => 
   assert.equal((await call(f.room, f.keeper, "DELETE", `/blobs/${id}`)).status, 200);
   assert.equal((await call(f.room, f.relative, "PUT", `/blobs/${id2}`, data2)).status, 200);
   assert.equal((await call(f.room, f.relative, "DELETE", "/family")).status, 403);
+  assert.equal((await call(f.room, f.recovery, "DELETE", "/family")).status, 403, "SR-09");
   assert.equal(f.state.families, 1);
   assert.equal((await call(f.room, f.keeper, "DELETE", "/family")).status, 200);
   assert.equal(f.state.families, 0);
@@ -367,4 +371,20 @@ test("at most ten open invitations", async () => {
   const join = { signPub: "AA==", agreePub: "AA==", sealedName: "AA==", mac: "AA==" };
   for (let i = 0; i < 10; i++) assert.equal((await call(f.room, null, "POST", `/joins/${String(i).padStart(32, "f")}`, join)).status, 200);
   assert.equal((await call(f.room, null, "POST", `/joins/${"a".repeat(32)}`, join)).status, 429);
+});
+
+test("the Durable Object keeps one room, so its queue covers every request (SR-07)", async () => {
+  const { FamilyObject } = await import("../src/worker.ts");
+  const store = new Map<string, unknown>();
+  const state = { storage: {
+    get: async (k: string) => store.get(k), put: async (k: string, v: unknown) => { store.set(k, v); },
+    delete: async (k: string) => { store.delete(k); }, list: async ({ prefix }: { prefix: string }) => new Map([...store].filter(([k]) => k.startsWith(prefix))),
+  } };
+  const env = { BLOBS: { list: async () => ({ objects: [] }) }, FAMILY: null, MAX_FAMILIES: "1", QUOTA_BYTES: "1000" };
+  const obj: any = new FamilyObject(state, env);
+  await obj.fetch(new Request(`https://relay.test/v1/families/${FAMILY}/manifest`));
+  const first = obj.room;
+  await obj.fetch(new Request(`https://relay.test/v1/families/${FAMILY}/manifest`));
+  assert.ok(first);
+  assert.equal(obj.room, first);
 });

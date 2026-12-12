@@ -47,11 +47,12 @@ function r2Blobs(bucket: any): Blobs {
 export class FamilyObject {
   private state: any;
   private env: Env;
+  /** One room per object, made on the first request and reused, so its queue covers every request (CR-23, SR-07). */
+  private room?: FamilyRoom;
   constructor(state: any, env: Env) { this.state = state; this.env = env; }
 
-  async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    const familyID = FAMILY_PATH.exec(url.pathname)![1];
+  private roomFor(familyID: string): FamilyRoom {
+    if (this.room) return this.room;
     const meta: Meta = {
       get: (k) => this.state.storage.get(k),
       put: (k, v) => this.state.storage.put(k, v),
@@ -59,7 +60,7 @@ export class FamilyObject {
       list: async (p) => [...(await this.state.storage.list({ prefix: p })).keys()].sort(),
     };
     const env = this.env;
-    const room = new FamilyRoom(familyID, r2Blobs(env.BLOBS), meta, {
+    this.room = new FamilyRoom(familyID, r2Blobs(env.BLOBS), meta, {
       quotaBytes: Number(env.QUOTA_BYTES),
       maxFamilies: Number(env.MAX_FAMILIES),
       allowedKeepers: (env.ALLOWED_KEEPERS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => /^[0-9a-f]{64}$/.test(s)),
@@ -67,6 +68,13 @@ export class FamilyObject {
       registerFamily: async (id) => { await env.BLOBS.put(`registry/${id}`, ""); },
       unregisterFamily: async (id) => { await env.BLOBS.delete(`registry/${id}`); },
     });
+    return this.room;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const familyID = FAMILY_PATH.exec(url.pathname)![1];
+    const room = this.roomFor(familyID);
     const body = new Uint8Array(await request.arrayBuffer());
     const res = await room.handle({
       method: request.method,

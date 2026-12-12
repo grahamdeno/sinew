@@ -21,7 +21,7 @@ struct JoinFamilyView: View {
                 }
                 Section {
                     TextField("Your name", text: $name).textContentType(.name)
-                } header: { Text("How the keeper will see you") }
+                } header: { Text("How the family will see you") }
                 footer: { Text("Your name is sealed before it leaves this iPhone.") }
             } else {
                 Section {

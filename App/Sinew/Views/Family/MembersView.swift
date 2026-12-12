@@ -12,10 +12,20 @@ struct MembersView: View {
     @State private var reclaiming = false
     @State private var deleting = false
 
+    /// The keeper's sharing ID, so the family server can be set to accept only this iPhone during testing (SR-08).
+    private var sharingIDSection: some View {
+        Section {
+            Text(app.identity.signPub.sha256.hex).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+        } header: { Text("This iPhone's sharing ID") } footer: {
+            Text("Not secret. It lets the family server accept a new family only from this iPhone while Sinew is in testing.")
+        }
+    }
+
     var body: some View {
         Form {
             if !SyncEngine.isAvailable {
                 Section { Text("Family sharing isn't switched on in this test build yet. Everything stays on this iPhone.") }
+                sharingIDSection
             } else if app.link == nil {
                 Section {
                     Button(sync.isSyncing ? "Starting…" : "Start family sharing") { Task { await sync.createFamily() } }
@@ -23,15 +33,38 @@ struct MembersView: View {
                 } footer: {
                     Text("Your record is encrypted on this iPhone before it's shared. Our relay only holds locked data and can't read names, stories, photos or health details.")
                 }
+                sharingIDSection
             } else if sync.needsReclaim() {
                 // Restored from a backup: taking over is a choice, because it signs out the old iPhone (CR-17).
                 Section {
                     Button(sync.isSyncing ? "Taking over…" : "Make this iPhone the keeper") { reclaiming = true }
                         .disabled(sync.isSyncing)
                 } footer: {
-                    Text("This iPhone was restored from a backup. Making it the keeper lets you share again. Your old iPhone stops sharing, and relatives get new keys. Anything added on the old iPhone since the backup is kept.")
+                    Text("This iPhone was restored from a backup. Making it the keeper lets you share again. Your old iPhone stops sharing, and relatives get new keys. Anything on the family server that is newer than the backup replaces the backup's copy, including changes and removals.")
                 }
             } else {
+                if let m = sync.lastMerge {
+                    Section {
+                        Text("From the family server: \(m.added) added, \(m.replaced) updated, \(m.removed) removed since your backup.")
+                        Button("OK") { sync.lastMerge = nil }
+                    }
+                }
+                if sync.unreadableRecords > 0 {
+                    Section {
+                        Button(sync.isSyncing ? "Removing…" : "Remove them from the family server", role: .destructive) {
+                            Task { await sync.dropUnreadable() }
+                        }
+                        .disabled(sync.isSyncing)
+                    } header: { Text("Can't be recovered") } footer: {
+                        Text("\(sync.unreadableRecords) \(sync.unreadableRecords == 1 ? "item was" : "items were") added after your backup was made, and this backup can't open them. Until they are removed, relatives can't receive updates for that part of the family.")
+                    }
+                }
+                if sync.backupSuggested {
+                    Section {
+                        Text("Make a new backup now. An older backup can't open what's shared after this change.")
+                        Button("OK") { sync.backupSuggested = false }
+                    }
+                }
                 if !sync.pendingWidening.isEmpty {
                     Section {
                         ForEach(sync.pendingWidening) { w in
@@ -66,6 +99,9 @@ struct MembersView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(m.name).font(.headline)
                                 Text(m.role.label).font(.caption).foregroundStyle(Palette.muted)
+                                if sync.pendingRemovals.contains(m.memberID) {
+                                    Text("Removal not finished. Tap Share latest changes now.").font(.caption).foregroundStyle(Palette.error)
+                                }
                             }
                             Spacer()
                             ForEach(app.lines.filter { m.scopes.contains(Scope(side: $0.id)) }) { l in
@@ -86,7 +122,7 @@ struct MembersView: View {
                     }
                 }
                 Section {
-                    Text("Relatives can see how many family lines there are and who holds which line, but not the names or anything in lines they don't hold. The family server sees only locked data, its size and when it changes.")
+                    Text("Relatives can see each other's names, how many family lines there are and who holds which line, but not the line names or anything in lines they don't hold. The family server sees only locked data, its size and when it changes.")
                         .font(.footnote).foregroundStyle(Palette.muted)
                     Button("Delete the family from the server", role: .destructive) { deleting = true }
                 }

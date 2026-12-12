@@ -37,6 +37,7 @@ final class MemoryLocal: SharingLocal {
     func apply(_ payload: RecordPayload) {
         if case .deletion(let type, let id) = payload { payloads[id + "|" + type.rawValue] = nil } else { put(payload) }
     }
+    func removeLine(_ side: Side) { payloads["line-\(side.rawValue)|line"] = nil }
     func hasRecord(_ payload: RecordPayload) -> Bool { payloads[Self.key(payload)] != nil }
     func person(_ id: UUID) -> PersonData? { people.first { $0.id == id } }
 }
@@ -127,7 +128,8 @@ final class SyncCoreTests: XCTestCase {
         XCTAssertEqual(r3, .waiting)
         let brother = try await admit(k, scopes: [.core, .sideA])
         _ = try await brother.member.pull()
-        k.local.payloads = k.local.payloads.filter { if case .member = $0.value { return false } else { return true } }
+        k.local.payloads["member-\(brother.identity.memberID)|member"] = nil
+        k.local.sharing.pendingRemovals.append(brother.identity.memberID)
         try await k.keeper.sync()
         let r4 = try await brother.member.pull()
         XCTAssertEqual(r4, .removed)
@@ -147,7 +149,10 @@ final class SyncCoreTests: XCTestCase {
         let daughter = try await admit(k, scopes: [.core, .sideA, .sideB])
         _ = try await daughter.member.pull()
         k.local.payloads["member-\(brother.identity.memberID)|member"] = nil
+        k.local.sharing.pendingRemovals.append(brother.identity.memberID)
         try await k.keeper.sync()
+        XCTAssertNil(server.manifest?.member(brother.identity.memberID))
+        XCTAssertTrue(k.local.sharing.pendingRemovals.isEmpty)
         k.local.put(.person(PersonData(givenName: "Aunt", side: .sideA)))
         try await k.keeper.sync()
         let r5 = try await daughter.member.pull()
@@ -351,7 +356,7 @@ final class SyncCoreTests: XCTestCase {
         // before publishing anything.
         try await n.keeper.reclaim(recovery: recovery)
         let merged = try await n.keeper.mergeFromRelay(try n.core.manifest())
-        XCTAssertEqual(merged, 1, "\(n.local.payloads.keys.sorted())")
+        XCTAssertEqual(merged.added, 1)
         XCTAssertTrue(names(n).contains("Added later"))
         try await n.keeper.sync()
         XCTAssertEqual(server.manifest?.keepers.first?.memberID, n.identity.memberID)
@@ -360,6 +365,138 @@ final class SyncCoreTests: XCTestCase {
         XCTAssertTrue(names(daughter).contains("Added later"), "Nothing added after the backup is deleted")
         // The old phone is out.
         do { try await k.keeper.sync(); XCTFail() } catch {}
+    }
+
+    // MARK: Fable's sharing review (SR-01 to SR-06)
+
+    /// What a backup holds of a keeper's phone right now.
+    struct Backup { var payloads: [String: RecordPayload]; var keys: [String: SymmetricKey]; var chain: [SignedObject]; var refs: [UUID: BlobRef] }
+    func backup(_ p: Phone) -> Backup { Backup(payloads: p.local.payloads, keys: p.keys.keys, chain: p.local.chain, refs: [:]) }
+    func restore(_ b: Backup, into p: Phone) {
+        p.local.payloads = b.payloads
+        p.keys.keys = b.keys
+        p.local.chain = b.chain
+        p.local.refs = b.refs
+        var state = SharingState()
+        state.restoredNeedsMerge = true
+        p.local.sharing = state
+    }
+
+    func testSamePhoneRestoreFromOlderBackupLosesNothing() async throws {
+        let k = try await startFamily()
+        let daughter = try await admit(k, scopes: [.core, .sideA, .sideB])
+        let b = backup(k)
+        k.local.put(.person(PersonData(givenName: "Added later", side: .sideA)))
+        try await k.keeper.sync()
+        let son = try await admit(k, scopes: [.core])
+        restore(b, into: k)   // same device keys: no take-over
+        try await k.keeper.sync()
+        XCTAssertNotNil(server.manifest?.member(son.identity.memberID), "A relative added after the backup stays")
+        XCTAssertTrue(names(k).contains("Added later"))
+        let r = try await daughter.member.pull()
+        XCTAssertEqual(r, .updated)
+        XCTAssertTrue(names(daughter).contains("Added later"))
+    }
+
+    func testTakeOverThenPlainSyncStillMergesFirst() async throws {
+        let k = try await startFamily()
+        let daughter = try await admit(k, scopes: [.core, .sideA, .sideB])
+        let b = backup(k)
+        k.local.put(.person(PersonData(givenName: "Added later", side: .sideB)))
+        try await k.keeper.sync()
+        let n = Phone(server: server, familyID: familyID, pin: k.pin)
+        restore(b, into: n)
+        try await n.keeper.reclaim(recovery: recovery)
+        try await n.keeper.sync()   // no explicit merge: sync does it before writing
+        XCTAssertTrue(names(n).contains("Added later"))
+        _ = try await daughter.member.pull()
+        XCTAssertTrue(names(daughter).contains("Added later"))
+    }
+
+    func testRestoreTakesTheServersNewerEditsAndRemovalsAndUploadsNothingAgain() async throws {
+        let k = try await startFamily()
+        let daughter = try await admit(k, scopes: [.core, .sideA, .sideB])
+        let file = UUID()
+        k.local.files[file] = Data("jpeg".utf8)
+        k.local.put(.photo(PhotoData(attachmentID: file, caption: "Wedding", personIDs: [mom.id])))
+        try await k.keeper.sync()
+        let b = backup(k)
+        var renamed = mom
+        renamed.givenName = "Mother"
+        k.local.put(.person(renamed))
+        k.local.payloads[wifeDad.id.uuidString + "|person"] = nil
+        try await k.keeper.sync()
+        let n = Phone(server: server, familyID: familyID, pin: k.pin)
+        restore(b, into: n)
+        n.local.files[file] = Data("jpeg".utf8)   // the backup carries the file itself
+        let uploads = server.requests.filter { $0 == "putBlob" }.count
+        try await n.keeper.reclaim(recovery: recovery)
+        try await n.keeper.sync()
+        XCTAssertEqual(server.requests.filter { $0 == "putBlob" }.count, uploads, "No file uploaded again (SR-04)")
+        XCTAssertTrue(names(n).contains("Mother"))
+        XCTAssertFalse(names(n).contains("Wife's dad"), "A removal since the backup stays removed (SR-03)")
+        _ = try await daughter.member.pull()
+        XCTAssertEqual(names(daughter), ["Graham", "Mother"])
+    }
+
+    func testOlderBackupThanAKeyChangeCanBeCleared() async throws {
+        let k = try await startFamily()
+        let daughter = try await admit(k, scopes: [.core, .sideA, .sideB])
+        let brother = try await admit(k, scopes: [.core, .sideA])
+        let b = backup(k)
+        k.local.payloads["member-\(brother.identity.memberID)|member"] = nil
+        k.local.sharing.pendingRemovals.append(brother.identity.memberID)
+        try await k.keeper.sync()   // sideA and core get new keys the backup lacks
+        k.local.put(.person(PersonData(givenName: "After removal", side: .sideA)))
+        try await k.keeper.sync()
+        let n = Phone(server: server, familyID: familyID, pin: k.pin)
+        restore(b, into: n)
+        try await n.keeper.reclaim(recovery: recovery)
+        let report = try await n.keeper.sync()
+        XCTAssertGreaterThan(report.unreadable, 0)
+        XCTAssertNotNil(server.manifest?.member(daughter.identity.memberID))
+        n.local.sharing.dropUnreadable = true
+        let after = try await n.keeper.sync()
+        XCTAssertEqual(after.unreadable, 0)
+        let r = try await daughter.member.pull()
+        XCTAssertEqual(r, .updated, "Relatives can read every scope again")
+    }
+
+    func testDeletionWaitsWhileTheMovedToScopeFailsItsCheck() async throws {
+        let k = try await startFamily()
+        let daughter = try await admit(k, scopes: [.core, .sideA, .sideB])
+        _ = try await daughter.member.pull()
+        var moved = me
+        moved.side = .sideA
+        k.local.put(.person(moved))
+        var heads = 0
+        server.failBefore = { name in
+            if name == "putHead" { heads += 1; return heads == 2 }
+            return false
+        }
+        do { try await k.keeper.sync(); XCTFail() } catch {}
+        server.failBefore = { _ in false }
+        do { _ = try await daughter.member.pull() } catch {}
+        XCTAssertTrue(names(daughter).contains("Graham"), "The deletion in core waits for sideA to check out")
+        try await k.keeper.sync()
+        _ = try await daughter.member.pull()
+        XCTAssertTrue(names(daughter).contains("Graham"))
+    }
+
+    func testOneConfirmationCoversOneMove() async throws {
+        let k = try await startFamily()
+        _ = try await admit(k, scopes: [.core])
+        var moved = mom
+        moved.side = .core
+        k.local.put(.person(moved))
+        let first = try await k.keeper.sync()
+        k.local.sharing.confirmedWidening[first.waitingForConfirmation[0].key] = Scope.core.rawValue
+        try await k.keeper.sync()
+        k.local.put(.person(mom))      // back to sideA (narrowing, automatic)
+        try await k.keeper.sync()
+        k.local.put(.person(moved))    // wider again: asks again
+        let again = try await k.keeper.sync()
+        XCTAssertEqual(again.waitingForConfirmation.count, 1)
     }
 
     // MARK: Inbox (CR-08, CR-20)
