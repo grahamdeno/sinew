@@ -15,6 +15,32 @@ struct FamilyStore {
     func photos() -> [PhotoItem] { (try? context.fetch(FetchDescriptor<PhotoItem>())) ?? [] }
     func documents() -> [DocumentItem] { (try? context.fetch(FetchDescriptor<DocumentItem>())) ?? [] }
     func members() -> [MemberProfile] { (try? context.fetch(FetchDescriptor<MemberProfile>())) ?? [] }
+    /// Family lines in display order, cleaned (names capped, colors clamped).
+    func lines() -> [LineData] {
+        ((try? context.fetch(FetchDescriptor<FamilyLine>())) ?? []).compactMap(\.data)
+            .sorted { ($0.sortIndex, $0.name) < ($1.sortIndex, $1.name) }
+    }
+    func line(_ side: Side) -> FamilyLine? {
+        let id = side.rawValue
+        return try? context.fetch(FetchDescriptor<FamilyLine>(predicate: #Predicate { $0.id == id })).first
+    }
+
+    /// Moves a family made before protocol 1.2 onto line records: the two sides become the lines `sideA` and `sideB`
+    /// with their old names, and any person on a line with no record gets a plain "Family line". Safe to run often.
+    func ensureLines() {
+        guard let s = settings() else { return }
+        var known = Set(lines().map(\.id))
+        func add(_ d: LineData) { context.insert(FamilyLine(d.cleaned)); known.insert(d.id) }
+        if known.isEmpty {
+            add(LineData(id: .sideA, name: s.sideAName.isEmpty ? "Mom's side" : s.sideAName, colorIndex: 0, sortIndex: 0))
+            add(LineData(id: .sideB, name: s.sideBName.isEmpty ? "Dad's side" : s.sideBName, colorIndex: 1, sortIndex: 1))
+        }
+        for p in people() where p.side.isLine && !known.contains(p.side) {
+            add(LineData(id: p.side, name: "Family line", colorIndex: known.count, sortIndex: known.count))
+        }
+        try? context.save()
+    }
+
     func link() -> FamilyLink? { try? context.fetch(FetchDescriptor<FamilyLink>()).first }
 
     func person(_ id: UUID) -> Person? {
@@ -28,6 +54,7 @@ struct FamilyStore {
     func allPayloads() -> [RecordPayload] {
         var out: [RecordPayload] = []
         if let s = settings() { out.append(.settings(s.data)) }
+        out += lines().map { .line($0) }
         out += people().map { .person($0.data) }
         out += relationships().map { .relationship($0.data) }
         out += conditions().map { .condition($0.data) }
@@ -78,6 +105,9 @@ struct FamilyStore {
                 s.apply(d)
                 context.insert(s)
             }
+        case .line(let d):
+            let d = d.cleaned
+            if let l = line(d.id) { l.apply(d) } else { context.insert(FamilyLine(d)) }
         case .deletion(let type, let recordID):
             delete(type: type, recordID: recordID)
         }
@@ -114,10 +144,19 @@ struct FamilyStore {
             }
         case .member:
             members().filter { "member-\($0.memberID)" == recordID }.forEach { context.delete($0) }
-        case .settings:
-            break
+        case .settings, .line:
+            break // lines are retired with retireLine, never by a deletion record
         }
         try? context.save()
+    }
+
+    /// Removes an empty line from this phone. Refused while anyone or anything is still on it (protocol 1.2, item 6).
+    @discardableResult
+    func retireLine(_ side: Side) -> Bool {
+        guard side.isLine, !people().contains(where: { $0.side == side }), let l = line(side) else { return false }
+        context.delete(l)
+        try? context.save()
+        return true
     }
 
     /// Removes everything family-related from this phone, used when a relative leaves or is removed.
@@ -137,6 +176,7 @@ struct FamilyStore {
         try? context.delete(model: SuggestionItem.self)
         try? context.delete(model: FamilyLink.self)
         try? context.delete(model: FamilySettings.self)
+        try? context.delete(model: FamilyLine.self)
         try? context.save()
     }
 }

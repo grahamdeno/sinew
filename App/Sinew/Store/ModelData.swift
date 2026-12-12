@@ -109,6 +109,12 @@ extension DocumentItem {
 }
 
 extension FamilySettings {
-    var data: SettingsData { SettingsData(familyName: familyName, sideAName: sideAName, sideBName: sideBName) }
-    func apply(_ d: SettingsData) { familyName = d.familyName; sideAName = d.sideAName; sideBName = d.sideBName }
+    /// Line names no longer travel in the core settings record (protocol 1.2, item 4); the old columns stay only so
+    /// earlier families can be moved onto `line` records.
+    var data: SettingsData { SettingsData(familyName: familyName) }
+    func apply(_ d: SettingsData) {
+        familyName = d.familyName
+        if let a = d.sideAName { sideAName = a }
+        if let b = d.sideBName { sideBName = b }
+    }
 }

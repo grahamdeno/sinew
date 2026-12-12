@@ -175,3 +175,62 @@ commit-reveal safety code); one keeper plus a recovery key, no co-keepers yet; i
 ## Record format note (build 1006)
 
 - A partner relationship record may carry `ended: true` (divorced, separated or widowed). The field is optional and written only when true; absent means false. No key, envelope, signature or relay rule changes. Builds before 1006 ignore the field and drop it if they re-save that record.
+
+## Version 1.2: family lines (reviewed by Fable twice, 12 December 2026; all findings folded in)
+
+Replaces the fixed `sideA` and `sideB` scopes with any number of family lines, so a blended family can keep, for
+example, the keeper's mother's family, father's family, a former partner's family and a current partner's family
+apart. Overrides anything above that conflicts. Guarantees unchanged: a member reads only the lines they are given,
+and the relay reads nothing.
+
+1. **Scope names.** A scope is `core`, `private`, or a line. A line's ID is `ln-` plus 16 lowercase hex characters
+   (64 random bits), made on the keeper's device. The two lines every family starts with keep the IDs `sideA` and
+   `sideB`, so earlier bytes stay valid. Valid scope strings: `^(core|private|sideA|sideB|ln-[0-9a-f]{16})$`; the
+   `Scope` type validates this pattern and throws on anything else. **A line exists only if it has an entry in the
+   manifest's `epochs`.** Clients and the relay reject any grant, record or head whose scope has no entry or is retired; there is
+   no default epoch. The first manifest lists `core`, `private`, `sideA` and `sideB` at epoch 1. `retired` is always
+   present and may be empty. The relay rejects a manifest that removes an `epochs` or `retired` entry or lowers an
+   epoch. Every member scope must be `core` or a live line. Line IDs are never reused.
+2. **One key per line.** Each line is its own scope with its own key, epochs, grants and signed head, exactly as
+   `sideA` and `sideB` were. Grant `info`, record `aad` and head `aad` strings are unchanged apart from carrying the
+   line ID in the scope field. A head's epoch must equal the manifest's epoch for that scope; clients and the relay
+   reject others.
+3. **Choosing a record's scope.** A person belongs to `core` or exactly one line (a person can't be in two lines). A
+   record about people in more than one line is `private`; core plus one line gives that line. The app shows "Only
+   you" with the reason when an item becomes private this way. Scopes are recomputed when a person moves. Narrowing is
+   automatic. Widening is any change after which someone can read an item who could not before: `private` to a line
+   or to `core`, a line to `core`, or a line to one with different holders. It needs the keeper's confirmation,
+   showing how many items and who will see them.
+4. **Line names are records, not manifest fields.** A new record type `line` (`id`, `name`, `colorIndex`,
+   `sortIndex`) is sealed under that line's own scope. It is the first record written to a line, before its first
+   head, for every line including empty ones. Its `recordID` is the fixed string `line`. Readers ignore one whose `id`
+   differs from the envelope scope, cap `name` at 40 characters and clamp `colorIndex`. The keeper's device keeps
+   lines in its local store, so names never depend on the relay. Readers show "Family line" when there is no valid
+   `line` record, and ignore a `line` type under any other `recordID`, or any other type or a deletion at `recordID`
+   `line`. `sideA` and `sideB` are ordinary lines in every way
+   but their ID: they can be renamed and retired. `sideAName` and `sideBName` are removed from the core settings
+   record; their values move to `line` records. Members given a line see its name.
+5. **Granting lines.** A member's `scopes` is `core` plus any set of live lines; never `private` for a non-keeper.
+   Taking a line from a member who stays starts a new epoch for that line, exactly as removal does; the relay deletes
+   that member's grants for it. The same manifest that removes the line from the member raises that line's epoch;
+   the relay rejects one that does not. Limit, stated in the app: photos and files already in that line stay
+   readable to that member. A member's display name record stays in `core`.
+6. **Retiring a line.** The manifest gains `retired` (a list of line IDs). Retiring a line adds it to `retired` and
+   removes it from every member's `scopes` in the same manifest. The relay then refuses all writes and non-keeper
+   reads for it and deletes its records, head and grants. Clients ignore anything under a retired scope and delete
+   their local copy and key. A retired line never comes back. The keeper's app refuses to retire a line that holds any record other
+   than its `line` record. People are moved out first (rescoping: new record plus
+   deletion), following item 3.
+7. **Limits and the relay.** At most 12 live lines (in `epochs`, not in `retired`; `sideA` and `sideB` count; `core`
+   and `private` do not), and at most 64 `epochs` entries in all. The keeper's app enforces this when making a line;
+   the relay enforces it on manifest writes; readers do not reject on count. The relay's fixed scope list becomes the
+   pattern in item 1 plus the live-line check. Shared vectors gain a line-scoped envelope and grant, and rejection
+   cases: an unknown line, an uppercase ID, a 13th line, a write to a retired line, a head at the wrong epoch, a line
+   removed from a member without an epoch rise, a member scope naming a retired line, and an invite carrying an
+   invalid scope (refused whole, never silently dropped).
+8. **What others can see.** Every member can see how many lines exist and which member holds which line. The relay can
+   also see record counts, sizes and timing per line. Only names and content are hidden. The app says so on the sharing screen.
+9. **Old builds.** Sharing is never switched on in a build earlier than the first one that implements version 1.2
+   (older builds can't decode an `ln-` scope; build number recorded here when known).
+10. **Not changed:** keys and their types, envelope and signature formats, the manifest chain, rollback heads,
+    recovery, inbox and blob rules.

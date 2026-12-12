@@ -74,7 +74,7 @@ struct StoryEditor: View {
                                 }
                             } label: {
                                 Image(systemName: recorder.isRecording ? "stop.circle.fill" : "record.circle")
-                                    .font(.system(size: 52)).foregroundStyle(Palette.rosewood)
+                                    .font(.system(size: 52)).foregroundStyle(Palette.mulberry)
                             }
                             .accessibilityLabel(recorder.isRecording ? "Stop recording" : "Start recording")
                         }
@@ -82,7 +82,7 @@ struct StoryEditor: View {
                     }
                 } footer: { Text("Recorded and sealed on this iPhone.") }
                 if recorder.permissionDenied {
-                    Text("Sinew needs microphone access to record. You can turn it on in Settings.").foregroundStyle(Palette.rosewood)
+                    Text("Sinew needs microphone access to record. You can turn it on in Settings.").foregroundStyle(Palette.error)
                 }
             }
             Section(mode == .voice ? "Notes or transcript" : "The story") {
@@ -90,7 +90,7 @@ struct StoryEditor: View {
             }
             Section {
                 if app.isKeeper { Toggle("Only me", isOn: $draft.isPrivate) }
-                AudienceLabel(scope: app.store.policy.scope(for: .story(draft)), settings: app.settingsData)
+                AudienceLabel(scope: app.store.policy.scope(for: .story(draft)), reason: app.store.policy.privateReason(for: draft.personIDs))
             }
             if app.role == .contributor {
                 Section { TextField("Note for the keeper (optional)", text: $note) }

@@ -23,7 +23,7 @@ struct QuickAddSheet: View {
 
     private var builder: FamilyBuilder {
         FamilyBuilder(graph: FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data)),
-                      rootID: app.isKeeper ? app.keeperPersonID : nil)
+                      rootID: app.isKeeper ? app.keeperPersonID : nil, lines: app.lines)
     }
     private var graph: FamilyGraph { builder.graph }
     private var maxEntries: Int {
@@ -95,9 +95,10 @@ struct QuickAddSheet: View {
                 Section {
                   DisclosureGroup(isExpanded: $showOptions) {
                     PlacementPicker(title: twoParents ? "First parent's family line" : "Family line", options: binding,
-                                    allowPrivate: app.isKeeper)
+                                    allowPrivate: app.isKeeper, newLineName: "\(anchor.givenName)'s family")
                     if twoParents, let second = secondBinding {
-                        PlacementPicker(title: "Second parent's family line", options: second, allowPrivate: app.isKeeper)
+                        PlacementPicker(title: "Second parent's family line", options: second, allowPrivate: app.isKeeper,
+                                        newLineName: "\(anchor.givenName)'s family")
                     }
                     linkToggles(binding)
                     if relation != .partner {
@@ -136,9 +137,10 @@ struct QuickAddSheet: View {
                     var o = builder.defaultOptions(for: relation, of: anchor)
                     if graph.parents(of: anchor.id).isEmpty, anchor.id == app.keeperPersonID, app.isKeeper {
                         // The other of the keeper's two parent placements, never the partner's family side.
-                        let first = FamilyBuilder.Placement(side: options!.side, isPrivate: options!.isPrivate)
+                        let first = FamilyBuilder.Placement(side: options!.side, isPrivate: options!.isPrivate,
+                                                            newLine: options!.newLine)
                         let other = builder.rootParentPlacements().first { $0 != first } ?? first
-                        o.side = other.side; o.isPrivate = other.isPrivate
+                        o.side = other.side; o.isPrivate = other.isPrivate; o.newLine = other.newLine
                     }
                     secondParent = o
                 }
@@ -211,7 +213,8 @@ struct QuickAddSheet: View {
 
     private func sideFooter(_ o: AddOptions) -> String {
         let who = anchor.isPrivate || o.isPrivate ? (app.isKeeper ? "Only you" : "Only the keeper")
-            : ScopePolicy.audience(o.side == .core ? .core : o.side == .sideA ? .sideA : .sideB, settings: app.settingsData)
+            : (o.newLine?.id == o.side ? "Family on \(o.newLine!.name)"
+                                       : ScopePolicy.audience(Scope(side: o.side), lines: app.lines))
         return "Linked to \(anchor.givenName) when you save. \(who) can see them."
     }
 
@@ -318,30 +321,38 @@ struct AddRelativesBar: View {
     }
 }
 
-/// Chooses a family line, or "Only me" for the keeper.
+/// Chooses a family line, a new line, or "Only me" for the keeper.
 struct PlacementPicker: View {
     @EnvironmentObject private var app: AppState
     let title: String
     @Binding var options: AddOptions
     var allowPrivate = true
+    /// The name a new line gets if chosen here, such as "Claire's family". Renamed any time in Settings.
+    var newLineName: String = "New family line"
 
-    enum Choice: Hashable { case core, sideA, sideB, onlyMe }
+    enum Choice: Hashable { case core, line(Side), newLine, onlyMe }
 
     var body: some View {
         Picker(title, selection: Binding<Choice>(get: {
             if options.isPrivate { return Choice.onlyMe }
-            switch options.side { case .core: return .core; case .sideA: return .sideA; case .sideB: return .sideB }
+            if options.side == .core { return .core }
+            if let n = options.newLine, n.id == options.side { return .newLine }
+            return .line(options.side)
         }, set: { c in
             switch c {
             case .onlyMe: options.isPrivate = true
             case .core: options.isPrivate = false; options.side = .core
-            case .sideA: options.isPrivate = false; options.side = .sideA
-            case .sideB: options.isPrivate = false; options.side = .sideB
+            case .line(let side): options.isPrivate = false; options.side = side
+            case .newLine:
+                if options.newLine == nil { options.newLine = app.newLine(named: newLineName) }
+                options.isPrivate = false; options.side = options.newLine!.id
             }
         })) {
             Text("Immediate family").tag(Choice.core)
-            Text(app.settingsData.sideAName).tag(Choice.sideA)
-            Text(app.settingsData.sideBName).tag(Choice.sideB)
+            ForEach(app.lines) { Text($0.name).tag(Choice.line($0.id)) }
+            if app.isKeeper && (app.canAddLine || options.newLine != nil) {
+                Text(options.newLine.map { "New line: \($0.name)" } ?? "New line: \(newLineName)").tag(Choice.newLine)
+            }
             if allowPrivate || options.isPrivate { Text("Only me").tag(Choice.onlyMe) }
         }
     }

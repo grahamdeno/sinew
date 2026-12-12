@@ -61,15 +61,15 @@ final class SyncEngine: ObservableObject {
             guard link == nil, let vault else { return }
             let familyID = Data.random(16).hex
             let me = ManifestMember(memberID: identity.memberID, signPub: identity.signPub, agreePub: identity.agreePub,
-                                    role: .keeper, scopes: Scope.allCases)
+                                    role: .keeper, scopes: Scope.initial)
             let manifest = Manifest(familyID: familyID, version: 1, prevHash: "", members: [me],
-                                    epochs: Dictionary(uniqueKeysWithValues: Scope.allCases.map { ($0.rawValue, 1) }),
+                                    epochs: Dictionary(uniqueKeysWithValues: Scope.initial.map { ($0.rawValue, 1) }),
                                     recoveryPub: vault.recoverySigningKey.publicKey.x963Representation)
             let signed = try SignedObject.make(manifest, signer: identity.signing)
             let relay = try RelayClient.make(familyID: familyID, identity: identity)
             try await relay.putManifest(signed, version: 1)
-            for scope in Scope.allCases { try ScopeKeyring.store(SymmetricKey(size: .bits256), scope: scope, epoch: 1) }
-            let link = FamilyLink(familyID: familyID, pin: identity.signPub.sha256.hex, role: .keeper, scopes: Scope.allCases)
+            for scope in Scope.initial { try ScopeKeyring.store(SymmetricKey(size: .bits256), scope: scope, epoch: 1) }
+            let link = FamilyLink(familyID: familyID, pin: identity.signPub.sha256.hex, role: .keeper, scopes: Scope.initial)
             link.chainData = try WireJSON.encode([signed])
             link.manifestVersion = 1
             store.context.insert(link)
@@ -471,7 +471,7 @@ final class SyncEngine: ObservableObject {
 
     private static func applyOrder(_ p: RecordPayload) -> Int {
         switch p.type {
-        case .settings: return 0
+        case .settings, .line: return 0
         case .person: return 1
         case .member: return 2
         default: return p.isDeletion ? 4 : 3
@@ -510,7 +510,7 @@ final class SyncEngine: ObservableObject {
     /// Learns the relay's current revs (from routing fields) so new writes continue the sequence.
     private func adoptRelayRevs(relay: RelayClient) async throws {
         var mine = Dictionary(syncRecords().map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        for scope in Scope.allCases {
+        for scope in Scope.initial {
             for object in try await relay.records(scope) {
                 guard let env = try? WireJSON.decode(RecordEnvelope.self, object.body) else { continue }
                 let key = "\(scope.rawValue)/\(env.recordID)"
@@ -539,15 +539,15 @@ final class SyncEngine: ObservableObject {
             guard manifest.member(identity.memberID) == nil else { return }
             manifest.members.removeAll { $0.role == .keeper }
             manifest.members.append(ManifestMember(memberID: identity.memberID, signPub: identity.signPub,
-                                                   agreePub: identity.agreePub, role: .keeper, scopes: Scope.allCases))
-            for scope in Scope.allCases {
+                                                   agreePub: identity.agreePub, role: .keeper, scopes: Scope.initial))
+            for scope in Scope.initial {
                 manifest.epochs[scope.rawValue] = manifest.epoch(scope) + 1
                 try ScopeKeyring.store(SymmetricKey(size: .bits256), scope: scope, epoch: manifest.epoch(scope))
             }
             relay.signer = vault.recoverySigningKey
             try await writeManifest(manifest, relay: relay, link: link, signer: vault.recoverySigningKey)
             relay.signer = nil
-            try await grantAll(scopes: Scope.allCases, manifest: manifest, relay: relay)
+            try await grantAll(scopes: Scope.initial, manifest: manifest, relay: relay)
             try await adoptRelayRevs(relay: relay)
             try await publish(relay: relay, manifest: manifest)
         }

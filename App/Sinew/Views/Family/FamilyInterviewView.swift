@@ -33,7 +33,7 @@ struct FamilyInterviewView: View {
 
     private var graph: FamilyGraph { FamilyGraph(people: people, relationships: relationships) }
     private var root: PersonData? { app.keeperPersonID.flatMap { id in people.first { $0.id == id } } }
-    private var builder: FamilyBuilder { FamilyBuilder(graph: graph, rootID: root?.id) }
+    private var builder: FamilyBuilder { FamilyBuilder(graph: graph, rootID: root?.id, lines: app.lines) }
 
     /// Steps that still apply, given what is recorded now.
     private var steps: [Step] { allSteps.filter { anchor(for: $0) != nil && capacity(for: $0) > 0 } }
@@ -99,8 +99,7 @@ struct FamilyInterviewView: View {
                         Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
                         if step == .rootParents, index < parentSides.count {
                             Picker("Family line", selection: $parentSides[index]) {
-                                Text(app.settingsData.sideAName).tag(Side.sideA)
-                                Text(app.settingsData.sideBName).tag(Side.sideB)
+                                ForEach(app.lines) { Text($0.name).tag($0.id) }
                             }
                         }
                     }
@@ -112,9 +111,10 @@ struct FamilyInterviewView: View {
             }
             if step == .partnersParents {
                 Section {
-                    PlacementPicker(title: "Family line", options: $partnersOptions)
+                    PlacementPicker(title: "Family line", options: $partnersOptions,
+                                    newLineName: anchor(for: .partnersParents).map { "\($0.givenName)'s family" } ?? "Partner's family")
                 } footer: {
-                    Text("Choose a side your own brothers and sisters aren't given, or keep them to yourself for now.")
+                    Text("Your partner's family gets its own line, so you choose later which relatives see it.")
                 }
             }
             Section {
@@ -224,11 +224,7 @@ struct FamilyInterviewView: View {
     }
 
     private func sideName(_ side: Side) -> String {
-        switch side {
-        case .sideA: return app.settingsData.sideAName
-        case .sideB: return app.settingsData.sideBName
-        case .core: return "your immediate family"
-        }
+        side == .core ? "your immediate family" : app.lineName(side)
     }
 
     // MARK: Entry rows
@@ -250,12 +246,11 @@ struct FamilyInterviewView: View {
             entries.append(QuickEntry())
         }
         if step == .rootParents {
-            let used = graph.parents(of: root?.id ?? UUID()).compactMap { id in people.first { $0.id == id }?.side }
-            parentSides = used.contains(.sideA) ? [.sideB, .sideB] : [.sideA, .sideB]
+            parentSides = builder.rootParentPlacements().map(\.side)
         }
         if step == .partnersParents, let partner = anchor(for: step) {
             let p = builder.suggestedPlacement(for: .parent, of: partner)
-            partnersOptions = AddOptions(side: p.side, isPrivate: p.isPrivate)
+            partnersOptions = AddOptions(side: p.side, isPrivate: p.isPrivate, newLine: p.newLine)
         }
         focused = first.id
     }
@@ -292,6 +287,7 @@ struct FamilyInterviewView: View {
             var o = builder.defaultOptions(for: .parent, of: a)
             o.side = partnersOptions.side
             o.isPrivate = partnersOptions.isPrivate
+            o.newLine = partnersOptions.newLine
             payloads = builder.plan(adding: entries.map(\.person), as: .parent, of: a, options: o)
         default:
             payloads = builder.plan(adding: entries.map(\.person), as: rel, of: a, options: builder.defaultOptions(for: rel, of: a))

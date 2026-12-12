@@ -9,8 +9,8 @@ enum Palette {
     static let orchidMist = Color(hex: 0xB89AB4)    // tints, chips and dividers (never text)
     static let heirloomLinen = Color(hex: 0xF5EFE8) // light background
     static let antiqueGold = Color(hex: 0xC9A14E)   // highlights and approvals (fill only)
-    static let rosewood = Color(hex: 0xA5525E)      // side A (default "Mom's side") and alerts
-    static let sage = Color(hex: 0x7F9478)          // side B (default "Dad's side") fills
+    static let rosewood = Color(hex: 0xA5525E)      // first family line only (never errors)
+    static let sage = Color(hex: 0x7F9478)          // second family line fills
 
     // Derived roles
     static let card = Color(hex: 0xFCF9F5)
@@ -24,6 +24,18 @@ enum Palette {
     static let sageInk = Color(hex: 0x5C6E55)       // sage as text, 4.8:1
     static let sageTint = Color(hex: 0xE6EDE3)
     static let rosewoodTint = Color(hex: 0xFAEEF0)
+
+    /// Errors and failed actions only, kept apart from every family-line color (Graham, 12 December 2026).
+    /// 6.0:1 on linen; always paired with an icon or words.
+    static let error = Color(hex: 0xB3261E)
+
+    /// Family line colors, cycled by a line's `colorIndex`: (text, tint). Each text color passes AA on its tint.
+    static let lineColors: [(ink: Color, tint: Color)] = [
+        (rosewood, rosewoodTint), (sageInk, sageTint), (goldInk, goldTint), (mulberry, plumTint),
+    ]
+    static func line(_ index: Int) -> (ink: Color, tint: Color) {
+        lineColors[((index % lineColors.count) + lineColors.count) % lineColors.count]
+    }
 }
 
 extension Color {
@@ -104,7 +116,7 @@ struct SecondaryButtonStyle: ButtonStyle {
 
 /// A small label chip. Color is never the only signal: the chip always carries a word.
 struct Tag: View {
-    enum Kind { case sideA, sideB, plum, gold, neutral }
+    enum Kind { case line(Int), plum, gold, neutral }
     let text: String
     var kind: Kind = .neutral
 
@@ -120,8 +132,7 @@ struct Tag: View {
 
     private var foreground: Color {
         switch kind {
-        case .sideA: return Palette.rosewood
-        case .sideB: return Palette.sageInk
+        case .line(let i): return Palette.line(i).ink
         case .plum: return Palette.plumNoir
         case .gold: return Palette.goldInk
         case .neutral: return Palette.muted
@@ -130,8 +141,7 @@ struct Tag: View {
 
     private var background: Color {
         switch kind {
-        case .sideA: return Palette.rosewoodTint
-        case .sideB: return Palette.sageTint
+        case .line(let i): return Palette.line(i).tint
         case .plum: return Palette.plumTint
         case .gold: return Palette.goldTint
         case .neutral: return Color(hex: 0xEEE6E9)

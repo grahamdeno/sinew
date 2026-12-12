@@ -48,7 +48,7 @@ struct HealthView: View {
                 SectionLabel(text: "Everything recorded")
                 ForEach(people.filter { person in conditions.contains { $0.personID == person.id } }) { person in
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack { Text(person.fullName).font(.headline).foregroundStyle(Palette.ink); SideTag(side: person.side, settings: app.settingsData) }
+                        HStack { Text(person.fullName).font(.headline).foregroundStyle(Palette.ink); SideTag(side: person.side) }
                         ForEach(conditions.filter { $0.personID == person.id }) { ConditionRow(condition: $0) }
                     }
                 }
@@ -127,7 +127,7 @@ struct PatternCard: View {
                 }
             }
             HStack {
-                ForEach(Array(pattern.sides).sorted { $0.rawValue < $1.rawValue }, id: \.self) { SideTag(side: $0, settings: app.settingsData) }
+                ForEach(Array(pattern.sides).sorted { $0.rawValue < $1.rawValue }, id: \.self) { SideTag(side: $0) }
             }
         }
         .cardStyle()
@@ -200,7 +200,7 @@ struct ConditionEditor: View {
             if app.isKeeper {
                 Section {
                     Picker("Who can see", selection: $draft.sharing) { ForEach(HealthSharing.allCases) { Text($0.label).tag($0) } }
-                    AudienceLabel(scope: app.store.policy.scope(for: .condition(draft)), settings: app.settingsData)
+                    AudienceLabel(scope: app.store.policy.scope(for: .condition(draft)))
                 } footer: {
                     Text("Health for your immediate family and anyone under 18 stays with you unless you choose Share with family.")
                 }

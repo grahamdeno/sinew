@@ -17,7 +17,7 @@ struct CreateFamilyView: View {
             } header: { Text("What's your name?") } footer: {
                 Text("You're the centre of your tree. Next you'll add the people around you.")
             }
-            if let error { Text(error).foregroundStyle(Palette.rosewood) }
+            if let error { Text(error).foregroundStyle(Palette.error) }
         }
         .scrollContentBackground(.hidden)
         .screenBackground()

@@ -31,9 +31,9 @@ struct JoinFamilyView: View {
                 }
             }
             if !SyncEngine.isAvailable {
-                Text("Family sharing isn't switched on in this test build yet.").foregroundStyle(Palette.rosewood)
+                Text("Family sharing isn't switched on in this test build yet.").foregroundStyle(Palette.muted)
             }
-            if let error = error ?? sync.lastError { Text(error).foregroundStyle(Palette.rosewood) }
+            if let error = error ?? sync.lastError { Text(error).foregroundStyle(Palette.error) }
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
@@ -78,7 +78,7 @@ struct JoinWaitingView: View {
             if let code = sync.safetyCode() {
                 Text("Their screen should show \(code)").font(.headline).foregroundStyle(Palette.plumNoir)
             }
-            if let e = sync.lastError { Text(e).foregroundStyle(Palette.rosewood).multilineTextAlignment(.center) }
+            if let e = sync.lastError { Text(e).foregroundStyle(Palette.error).multilineTextAlignment(.center) }
             Button("Check now") { Task { await app.refreshSharing() } }.buttonStyle(SecondaryButtonStyle()).padding(.horizontal, 60)
             Button("Cancel and start over", role: .destructive) { app.eraseAll() }.font(.subheadline)
             Spacer()
@@ -115,7 +115,7 @@ struct RestoreView: View {
                     .font(.system(.body, design: .monospaced))
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
             } header: { Text("Recovery code") }
-            if let error { Text(error).foregroundStyle(Palette.rosewood) }
+            if let error { Text(error).foregroundStyle(Palette.error) }
         }
         .scrollContentBackground(.hidden)
         .screenBackground()

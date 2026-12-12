@@ -99,6 +99,7 @@ enum BackupService {
             for m in store.members() { if let d = joined[m.memberID] { m.joinedAt = d } }
         }
         try store.context.save()
+        store.ensureLines() // backups made before family lines carry the two side names in settings
         for k in contents.scopeKeys { try ScopeKeyring.store(SymmetricKey(data: k.key), scope: k.scope, epoch: k.epoch) }
         if let l = contents.link {
             let link = FamilyLink(familyID: l.familyID, pin: l.pin, role: l.role, scopes: l.scopes)
@@ -111,7 +112,7 @@ enum BackupService {
 
     private static func order(_ t: RecordType) -> Int {
         switch t {
-        case .settings: return 0
+        case .settings, .line: return 0
         case .person: return 1
         case .member: return 2
         default: return 3

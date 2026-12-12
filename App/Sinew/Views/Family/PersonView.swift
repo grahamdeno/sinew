@@ -44,7 +44,7 @@ struct PersonView: View {
                     }
                     .pickerStyle(.segmented)
                     content
-                    AudienceLabel(scope: app.store.policy.scope(of: person.data), settings: app.settingsData)
+                    AudienceLabel(scope: app.store.policy.scope(of: person.data))
                 }
                 .padding(20)
             }
@@ -80,7 +80,7 @@ struct PersonView: View {
                 Text([p.lifespan, p.birthPlace].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(Palette.muted)
                 HStack {
-                    SideTag(side: p.side, settings: app.settingsData)
+                    SideTag(side: p.side)
                     if !p.birthName.isEmpty { Tag(text: "Née \(p.birthName)") }
                     if p.isPrivate { Tag(text: "Only you", kind: .plum) }
                 }

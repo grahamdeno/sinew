@@ -5,27 +5,32 @@ import SwiftUI
 
 /// The side tag shown on people and items: always a word, never color alone.
 struct SideTag: View {
+    @EnvironmentObject private var app: AppState
     let side: Side
-    let settings: SettingsData
     var body: some View {
-        switch side {
-        case .sideA: Tag(text: shortName(settings.sideAName), kind: .sideA)
-        case .sideB: Tag(text: shortName(settings.sideBName), kind: .sideB)
-        case .core: EmptyView()
+        if side.isLine {
+            Tag(text: Self.shortName(app.lineName(side)), kind: .line(app.lineColor(side) ?? 0))
         }
     }
-    private func shortName(_ s: String) -> String { s.replacingOccurrences(of: " side", with: "") }
+    static func shortName(_ s: String) -> String { s.replacingOccurrences(of: " side", with: "") }
 }
 
 /// "Who can see this", from the scope rules.
 struct AudienceLabel: View {
+    @EnvironmentObject private var app: AppState
     let scope: Scope
-    let settings: SettingsData
+    /// Shown under the label when an item is private because it spans family lines (protocol 1.2, item 3).
+    var reason: String? = nil
     var body: some View {
-        Label(ScopePolicy.audience(scope, settings: settings), systemImage: scope == .private ? "lock.fill" : "person.2.fill")
-            .font(.caption)
-            .foregroundStyle(Palette.muted)
-            .accessibilityLabel("Who can see this: \(ScopePolicy.audience(scope, settings: settings))")
+        let text = ScopePolicy.audience(scope, lines: app.lines)
+        VStack(alignment: .leading, spacing: 2) {
+            Label(text, systemImage: scope == .private ? "lock.fill" : "person.2.fill")
+                .font(.caption)
+                .foregroundStyle(Palette.muted)
+            if let reason { Text(reason).font(.caption2).foregroundStyle(Palette.muted) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Who can see this: \(text). \(reason ?? "")")
     }
 }
 
@@ -47,33 +52,21 @@ struct EmptyStateView: View {
 
 /// A circle with a person's initial, tinted by side.
 struct InitialBadge: View {
+    @EnvironmentObject private var app: AppState
     let person: PersonData
     var size: CGFloat = 44
     var body: some View {
+        let colors: (ink: Color, tint: Color) = app.lineColor(person.side).map { Palette.line($0) }
+            ?? (ink: Palette.plumNoir, tint: Palette.plumTint)
         Text(String(person.givenName.prefix(1)).uppercased())
             .font(Typeface.serif(size * 0.45, relativeTo: .headline))
-            .foregroundStyle(foreground)
+            .foregroundStyle(colors.ink)
             .frame(width: size, height: size)
-            .background(background, in: Circle())
+            .background(colors.tint, in: Circle())
             .accessibilityHidden(true)
-    }
-    private var background: Color {
-        switch person.side {
-        case .sideA: return Palette.rosewoodTint
-        case .sideB: return Palette.sageTint
-        case .core: return Palette.plumTint
-        }
-    }
-    private var foreground: Color {
-        switch person.side {
-        case .sideA: return Palette.rosewood
-        case .sideB: return Palette.sageInk
-        case .core: return Palette.plumNoir
-        }
     }
 }
 
-/// Shows a sealed photo after opening it in memory.
 struct SealedImage: View {
     let attachmentID: UUID
     var contentMode: ContentMode = .fill
@@ -187,7 +180,7 @@ struct PeoplePicker: View {
                 HStack {
                     InitialBadge(person: p.data, size: 32)
                     Text(p.fullName).foregroundStyle(Palette.ink)
-                    SideTag(side: p.side, settings: app.settingsData)
+                    SideTag(side: p.side)
                     Spacer()
                     if selection.contains(p.id) { Image(systemName: "checkmark").foregroundStyle(Palette.mulberry) }
                 }

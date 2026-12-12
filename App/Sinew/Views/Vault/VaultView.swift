@@ -163,7 +163,7 @@ struct DocumentEditor: View {
             }
             Section {
                 if app.isKeeper { Toggle("Only me", isOn: $draft.isPrivate) }
-                AudienceLabel(scope: app.store.policy.scope(for: .document(draft)), settings: app.settingsData)
+                AudienceLabel(scope: app.store.policy.scope(for: .document(draft)), reason: app.store.policy.privateReason(for: draft.personIDs))
             } footer: {
                 if draft.category == .medical { Text("Medical documents always stay with you in this version.") }
             }

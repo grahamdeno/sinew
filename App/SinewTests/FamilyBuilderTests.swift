@@ -94,13 +94,17 @@ final class FamilyBuilderTests: XCTestCase {
         XCTAssertEqual(g.parents(of: me.id), [mom.id])
     }
 
-    func testPartnersParentsGoOnTheOtherSide() {
+    func testPartnersParentsGetTheirOwnLine() {
         let mom = PersonData(givenName: "Linda", side: .sideB)
         let wife = PersonData(givenName: "Claire", side: .core)
         let people = [me, mom, wife]
         let rels = [RelationshipData(fromID: mom.id, toID: me.id, kind: .parent),
                     RelationshipData(fromID: me.id, toID: wife.id, kind: .spouse)]
-        XCTAssertEqual(builder(people, rels).suggestedSide(for: .parent, of: wife), .sideA)
+        let p = builder(people, rels).suggestedPlacement(for: .parent, of: wife)
+        XCTAssertFalse(p.isPrivate)
+        XCTAssertTrue(p.side.rawValue.hasPrefix("ln-"))
+        XCTAssertEqual(p.newLine?.id, p.side)
+        XCTAssertEqual(p.newLine?.name, "Claire's family")
     }
 
     func testBlankNamesAreIgnored() {
@@ -125,19 +129,23 @@ final class FamilyBuilderPrivacyTests: XCTestCase {
     let wife = PersonData(givenName: "Claire", side: .core)
     let brother = PersonData(givenName: "Sam", side: .core)
 
-    func testPartnersFamilyIsPrivateWhenBothSidesAreTaken() {
+    func testPartnersFamilyGetsANewLineWhenBothSidesAreTaken() {
         let mom = PersonData(givenName: "Linda", side: .sideA), dad = PersonData(givenName: "Robert", side: .sideB)
         let rels = [RelationshipData(fromID: mom.id, toID: me.id, kind: .parent),
                     RelationshipData(fromID: dad.id, toID: me.id, kind: .parent),
                     RelationshipData(fromID: me.id, toID: wife.id, kind: .spouse)]
         let b = FamilyBuilder(graph: FamilyGraph(people: [me, wife, mom, dad], relationships: rels), rootID: me.id)
-        XCTAssertTrue(b.suggestedPlacement(for: .parent, of: wife).isPrivate)
-        XCTAssertTrue(b.suggestedPlacement(for: .sibling, of: wife).isPrivate)
+        let placement = b.suggestedPlacement(for: .parent, of: wife)
+        XCTAssertFalse(placement.isPrivate)
+        XCTAssertNotEqual(placement.side, .sideA); XCTAssertNotEqual(placement.side, .sideB)
         let out = b.plan(adding: [QuickPerson(givenName: "Joan")], as: .parent, of: wife,
                          options: b.defaultOptions(for: .parent, of: wife))
-        guard case .person(let joan) = out.first else { return XCTFail("no person") }
-        XCTAssertTrue(joan.isPrivate)
-        XCTAssertEqual(ScopePolicy(people: [joan]).scope(of: joan), .private)
+        // The line's name record comes first, then the person on that line.
+        guard case .line(let line) = out.first, case .person(let joan) = out.dropFirst().first else { return XCTFail("order") }
+        XCTAssertEqual(joan.side, line.id)
+        XCTAssertFalse(joan.isPrivate)
+        XCTAssertEqual(ScopePolicy(people: [joan]).scope(of: joan), Scope(side: line.id))
+        XCTAssertEqual(ScopePolicy(people: [joan]).scope(for: .line(line)), Scope(side: line.id))
     }
 
     func testPartnersSiblingsAreNeverImmediateFamily() {
@@ -146,11 +154,13 @@ final class FamilyBuilderPrivacyTests: XCTestCase {
                     RelationshipData(fromID: me.id, toID: wife.id, kind: .spouse)]
         let b = FamilyBuilder(graph: FamilyGraph(people: [me, wife, mom], relationships: rels), rootID: me.id)
         let p = b.suggestedPlacement(for: .sibling, of: wife)
-        XCTAssertEqual(p, FamilyBuilder.Placement(side: .sideB))
-        // The placeholder parent that links the siblings goes on the same side.
+        XCTAssertNotEqual(p.side, .core); XCTAssertNotEqual(p.side, .sideA)
+        // The placeholder parent that links the siblings goes on the same new line.
         let out = b.plan(adding: [QuickPerson(givenName: "Kate")], as: .sibling, of: wife,
                          options: b.defaultOptions(for: .sibling, of: wife))
-        for case .person(let d) in out { XCTAssertEqual(d.side, .sideB) }
+        let sides = Set(out.compactMap { if case .person(let d) = $0 { return d.side } else { return nil } })
+        XCTAssertEqual(sides.count, 1)
+        XCTAssertTrue(sides.first!.rawValue.hasPrefix("ln-"))
     }
 
     func testUnknownCoreRelativesDefaultToPrivate() {
@@ -256,12 +266,17 @@ final class BlendedFamilyTests: XCTestCase {
         people.append(mom); rels.append(RelationshipData(fromID: mom.id, toID: me.id, kind: .parent))
         var b = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: me.id)
         let jensParents = b.suggestedPlacement(for: .parent, of: people.first { $0.givenName == "Jen" }!)
-        XCTAssertEqual(jensParents, FamilyBuilder.Placement(side: .sideB))
-        let jenMom = PersonData(givenName: "Pat", side: .sideB)
+        XCTAssertEqual(jensParents.newLine?.name, "Jen's family")
+        let jenMom = PersonData(givenName: "Pat", side: jensParents.side)
         people.append(jenMom); rels.append(RelationshipData(fromID: jenMom.id, toID: id("Jen"), kind: .parent))
         b = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: me.id)
-        // Side B now holds Jen's family, so Claire's parents stay keeper-only until Graham chooses.
-        XCTAssertTrue(b.suggestedPlacement(for: .parent, of: people.first { $0.givenName == "Claire" }!).isPrivate)
+        // Jen's relatives reuse her line; Claire's family gets a line of its own.
+        XCTAssertEqual(b.suggestedPlacement(for: .sibling, of: people.first { $0.givenName == "Jen" }!).side, jensParents.side)
+        let claires = b.suggestedPlacement(for: .parent, of: people.first { $0.givenName == "Claire" }!)
+        XCTAssertFalse(claires.isPrivate)
+        XCTAssertEqual(claires.newLine?.name, "Claire's family")
+        XCTAssertNotEqual(claires.side, jensParents.side)
+        XCTAssertNotEqual(claires.side, .sideA); XCTAssertNotEqual(claires.side, .sideB)
     }
 
     func testEndedFlagKeepsOldBytes() throws {
@@ -297,5 +312,80 @@ final class BlendedFamilyTests: XCTestCase {
         for case .relationship(let r) in out { links.append(r) }
         XCTAssertTrue(links.contains { $0.fromID == id("Claire") && $0.qualifier == .step })
         XCTAssertTrue(links.contains { $0.fromID == id("Jen") && $0.qualifier == .biological })
+    }
+}
+
+
+/// Sharing protocol 1.2: family lines.
+final class FamilyLineTests: XCTestCase {
+    func testScopeAndLineIDsAreValidated() throws {
+        XCTAssertNotNil(Side(rawValue: "sideA"))
+        XCTAssertNotNil(Side(rawValue: "ln-0123456789abcdef"))
+        XCTAssertNil(Side(rawValue: "ln-0123456789ABCDEF"), "uppercase is refused")
+        XCTAssertNil(Side(rawValue: "ln-123"))
+        XCTAssertNil(Side(rawValue: "private"))
+        XCTAssertNotNil(Scope(rawValue: "private"))
+        XCTAssertNil(Scope(rawValue: "sideC"))
+        XCTAssertTrue(Side.newLine().rawValue.hasPrefix("ln-"))
+        XCTAssertNotNil(Side(rawValue: Side.newLine().rawValue))
+        XCTAssertThrowsError(try JSONDecoder().decode(Scope.self, from: Data(#""ln-XYZ""#.utf8)))
+        XCTAssertEqual(try JSONDecoder().decode(Scope.self, from: Data(#""sideB""#.utf8)), .sideB)
+    }
+
+    func testItemsAcrossLinesArePrivate() {
+        let l1 = Side.newLine(), l2 = Side.newLine()
+        XCTAssertEqual(ScopePolicy.combine([.core, Scope(side: l1)]), Scope(side: l1))
+        XCTAssertEqual(ScopePolicy.combine([Scope(side: l1), Scope(side: l2)]), .private)
+        XCTAssertEqual(ScopePolicy.combine([.sideA, Scope(side: l2)]), .private)
+        let a = PersonData(givenName: "A", side: l1), b = PersonData(givenName: "B", side: l2)
+        XCTAssertNotNil(ScopePolicy(people: [a, b]).privateReason(for: [a.id, b.id]))
+        XCTAssertNil(ScopePolicy(people: [a, b]).privateReason(for: [a.id]))
+    }
+
+    func testLineRecordRules() throws {
+        let line = LineData(id: .newLine(), name: String(repeating: "x", count: 60), colorIndex: 9)
+        let data = try WireJSON.encode(RecordPayload.line(line))
+        guard case .line(let back) = try WireJSON.decode(RecordPayload.self, data) else { return XCTFail("type") }
+        XCTAssertEqual(back.name.count, LineData.maxNameLength)
+        XCTAssertTrue((0..<LineData.colorCount).contains(back.colorIndex))
+        // A line record anywhere but "line", anything else at "line", and deleting a line are all refused.
+        let wrongID = #"{"type":"line","recordID":"x","data":{"id":"sideA","name":"A","colorIndex":0,"sortIndex":0}}"#
+        let squatter = #"{"type":"settings","recordID":"line","data":{"familyName":"F"}}"#
+        let deletion = #"{"type":"line","recordID":"line","deleted":true}"#
+        for json in [wrongID, squatter, deletion] {
+            XCTAssertThrowsError(try WireJSON.decode(RecordPayload.self, Data(json.utf8)), json)
+        }
+    }
+
+    func testSettingsNoLongerCarryLineNames() throws {
+        let old = #"{"familyName":"Harper","sideAName":"Mom's side","sideBName":"Dad's side"}"#
+        let s = try JSONDecoder().decode(SettingsData.self, from: Data(old.utf8))
+        XCTAssertEqual(s.sideAName, "Mom's side")
+        let json = String(data: try JSONEncoder().encode(s), encoding: .utf8)!
+        XCTAssertFalse(json.contains("sideAName"))
+    }
+
+    func testTwelveLinesIsTheLimit() {
+        let me = PersonData(givenName: "Graham", side: .core), wife = PersonData(givenName: "Claire", side: .core)
+        let rels = [RelationshipData(fromID: me.id, toID: wife.id, kind: .spouse)]
+        let lines = (0..<LineData.maxLines).map { LineData(id: $0 < 2 ? ($0 == 0 ? .sideA : .sideB) : .newLine(), name: "L\($0)") }
+        let b = FamilyBuilder(graph: FamilyGraph(people: [me, wife], relationships: rels), rootID: me.id, lines: lines)
+        XCTAssertTrue(b.suggestedPlacement(for: .parent, of: wife).isPrivate)
+    }
+
+    func testTwoParentsOnANewLineMakeOneLineRecord() {
+        let me = PersonData(givenName: "Graham", side: .core), wife = PersonData(givenName: "Claire", side: .core)
+        let rels = [RelationshipData(fromID: me.id, toID: wife.id, kind: .spouse)]
+        let b = FamilyBuilder(graph: FamilyGraph(people: [me, wife], relationships: rels), rootID: me.id)
+        let o = b.defaultOptions(for: .parent, of: wife)
+        let out = b.planParents([(QuickPerson(givenName: "Joan"), o), (QuickPerson(givenName: "Bill"), o)], of: wife)
+        XCTAssertEqual(out.filter { if case .line = $0 { return true } else { return false } }.count, 1)
+    }
+
+    func testInvitationWithABadScopeIsRefusedWhole() {
+        let base = "sinew://join?f=\(String(repeating: "a", count: 32))&p=\(String(repeating: "b", count: 64))&s=\(Data(repeating: 1, count: 32).base64URL)&r=viewer"
+        XCTAssertNotNil(Invite(url: URL(string: base + "&c=core,sideA")!))
+        XCTAssertNil(Invite(url: URL(string: base + "&c=core,sideZ")!))
+        XCTAssertNil(Invite(url: URL(string: base + "&c=core,ln-ABCDEF0123456789")!))
     }
 }

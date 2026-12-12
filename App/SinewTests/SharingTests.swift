@@ -8,7 +8,7 @@ struct TestFamily {
     let keeper = DeviceIdentity.generate()
     let relative = DeviceIdentity.generate()
     let recovery = VaultKeys(seed: VaultKeys.generateSeed()).recoverySigningKey
-    var keys: [Scope: SymmetricKey] = Dictionary(uniqueKeysWithValues: Scope.allCases.map { ($0, SymmetricKey(size: .bits256)) })
+    var keys: [Scope: SymmetricKey] = Dictionary(uniqueKeysWithValues: Scope.initial.map { ($0, SymmetricKey(size: .bits256)) })
 
     var pin: String { keeper.signPub.sha256.hex }
 
@@ -24,8 +24,8 @@ struct TestFamily {
     }
 
     func twoVersionChain() throws -> [SignedObject] {
-        let v1 = try manifest(version: 1, prev: nil, members: [member(keeper, .keeper, Scope.allCases)])
-        let v2 = try manifest(version: 2, prev: v1, members: [member(keeper, .keeper, Scope.allCases),
+        let v1 = try manifest(version: 1, prev: nil, members: [member(keeper, .keeper, Scope.initial)])
+        let v2 = try manifest(version: 2, prev: v1, members: [member(keeper, .keeper, Scope.initial),
                                                                member(relative, .contributor, [.core, .sideA])])
         return [v1, v2]
     }
@@ -49,10 +49,10 @@ final class SharingTests: XCTestCase {
         let f = TestFamily()
         let chain = try f.twoVersionChain()
         // Skipping a version breaks the chain.
-        let v3 = try f.manifest(version: 3, prev: chain[0], members: [f.member(f.keeper, .keeper, Scope.allCases)])
+        let v3 = try f.manifest(version: 3, prev: chain[0], members: [f.member(f.keeper, .keeper, Scope.initial)])
         XCTAssertThrowsError(try ManifestChain.verify(chain + [v3], familyID: f.familyID, pin: f.pin))
         // A contributor can't sign a manifest.
-        let bad = try f.manifest(version: 3, prev: chain[1], members: [f.member(f.relative, .keeper, Scope.allCases)],
+        let bad = try f.manifest(version: 3, prev: chain[1], members: [f.member(f.relative, .keeper, Scope.initial)],
                                  signer: f.relative.signing)
         XCTAssertThrowsError(try ManifestChain.verify(chain + [bad], familyID: f.familyID, pin: f.pin))
     }
@@ -61,7 +61,7 @@ final class SharingTests: XCTestCase {
         let f = TestFamily()
         let chain = try f.twoVersionChain()
         let newKeeper = DeviceIdentity.generate()
-        let v3 = try f.manifest(version: 3, prev: chain[1], members: [f.member(newKeeper, .keeper, Scope.allCases)],
+        let v3 = try f.manifest(version: 3, prev: chain[1], members: [f.member(newKeeper, .keeper, Scope.initial)],
                                 signer: f.recovery)
         XCTAssertEqual(try ManifestChain.verify(chain + [v3], familyID: f.familyID, pin: f.pin).keepers.first?.memberID,
                        newKeeper.memberID)

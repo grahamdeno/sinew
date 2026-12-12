@@ -37,14 +37,13 @@ struct PersonEditor: View {
                 TextField("Birthplace", text: $draft.birthPlace)
             }
             Section {
-                Picker("Side", selection: $draft.side) {
+                Picker("Family line", selection: $draft.side) {
                     Text("Immediate family").tag(Side.core)
-                    Text(app.settingsData.sideAName).tag(Side.sideA)
-                    Text(app.settingsData.sideBName).tag(Side.sideB)
+                    ForEach(app.lines) { Text($0.name).tag($0.id) }
                 }
                 if app.isKeeper { Toggle("Only me", isOn: $draft.isPrivate) }
             } header: { Text("Family line") } footer: {
-                Text("Immediate family is you, your partner, siblings and children; everyone you invite can see them. Each side is shared only with the relatives you choose.")
+                Text("Immediate family is you, your partner, siblings and children; everyone you invite can see them. Each family line is shared only with the relatives you choose. Add or rename lines in Settings.")
             }
             if original == nil, !people.isEmpty {
                 Section("Connect to") {

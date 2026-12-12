@@ -52,6 +52,8 @@ struct AddOptions: Equatable {
     /// Adding a child: the person's other current partners become the child's step-parents.
     var stepParentsFromPartners = true
     var qualifier: RelationshipQualifier = .biological
+    /// A family line to make in the same step (for example "Claire's family"), used when `side` is its ID.
+    var newLine: LineData? = nil
 }
 
 /// Turns "add these people as X's parents/partner/children/siblings" into person and relationship records,
@@ -60,8 +62,21 @@ struct FamilyBuilder {
     let graph: FamilyGraph
     /// The keeper's own person, the centre of the tree.
     let rootID: UUID?
+    /// The family's lines. Empty means the two starting lines only.
+    var lines: [LineData] = []
+
+    init(graph: FamilyGraph, rootID: UUID?, lines: [LineData] = []) {
+        self.graph = graph; self.rootID = rootID; self.lines = lines
+    }
+
+    /// Line IDs in display order; the two starting lines when none are known.
+    private var lineIDs: [Side] { lines.isEmpty ? [.sideA, .sideB] : lines.map(\.id) }
+    private var canAddLine: Bool { max(lines.count, 2) < LineData.maxLines }
 
     static let unknownParentName = "Unknown parent"
+    /// Stand-ins for the two starting lines when the caller passes none.
+    static let startingLines = [LineData(id: .sideA, name: "Mom's side", colorIndex: 0, sortIndex: 0),
+                                LineData(id: .sideB, name: "Dad's side", colorIndex: 1, sortIndex: 1)]
 
     // MARK: Family line
 
@@ -70,6 +85,8 @@ struct FamilyBuilder {
     struct Placement: Equatable {
         var side: Side
         var isPrivate = false
+        /// Set when the placement is a line that doesn't exist yet.
+        var newLine: LineData? = nil
     }
 
     /// The most likely placement for a new relative. Shown in the form so it can be changed.
@@ -91,7 +108,7 @@ struct FamilyBuilder {
             if isRootsPartner { return partnersFamily(of: anchor.id) }
             return Placement(side: .core, isPrivate: true)
         case .parent:
-            if isRoot || isRootsSibling { return Placement(side: nextSideForRootParent()) }
+            if isRoot || isRootsSibling { return nextSideForRootParent() }
             if isRootsPartner { return partnersFamily(of: anchor.id) }
             // A parent of the keeper's child is the keeper's partner or another immediate-family parent.
             if isRootsChild { return Placement(side: .core) }
@@ -115,26 +132,26 @@ struct FamilyBuilder {
             .filter { !$0.isPrivate && $0.side != .core }.map(\.side)
     }
 
-    /// First parent goes on the first side, the second on the other side, unless one is already used.
-    private func nextSideForRootParent() -> Side {
-        let used = rootParentSides()
-        let candidate: Side
-        if used.isEmpty { candidate = .sideA }
-        else if used.allSatisfy({ $0 == .sideA }) { candidate = .sideB }
-        else { candidate = .sideA }
-        // Never default onto the side already holding the partner's family.
-        if partnersFamilySides().contains(candidate), let first = used.first { return first }
-        if partnersFamilySides().contains(candidate) { return candidate == .sideA ? .sideB : .sideA }
-        return candidate
+    /// The keeper's own parents' lines: the first two lines not holding a partner's family.
+    private var rootLines: [Side] {
+        let taken = partnersFamilySides()
+        return Array(lineIDs.filter { !taken.contains($0) }.prefix(2))
     }
 
-    /// Where the keeper's two parents go when neither is recorded yet: the two sides, skipping any side that
-    /// already holds the partner's family; keeper-only when neither side is safe.
+    /// First parent goes on the first line, the second on the next, unless one is already used.
+    private func nextSideForRootParent() -> Placement {
+        let used = rootParentSides(), free = rootLines
+        if let next = free.first(where: { !used.contains($0) }) { return Placement(side: next) }
+        if let first = used.first { return Placement(side: first) }
+        return Placement(side: .sideA, isPrivate: true)
+    }
+
+    /// Where the keeper's two parents go when neither is recorded yet: the first two lines not holding a partner's
+    /// family; keeper-only when no line is free.
     func rootParentPlacements() -> [Placement] {
-        let taken = partnersFamilySides()
-        let free = [Side.sideA, .sideB].filter { !taken.contains($0) }
+        let free = rootLines
         switch free.count {
-        case 2: return [Placement(side: .sideA), Placement(side: .sideB)]
+        case 2...: return [Placement(side: free[0]), Placement(side: free[1])]
         case 1: return [Placement(side: free[0]), Placement(side: free[0])]
         default: return [Placement(side: .sideA, isPrivate: true), Placement(side: .sideB, isPrivate: true)]
         }
@@ -158,23 +175,26 @@ struct FamilyBuilder {
             .filter { !$0.isPrivate && $0.side != .core }.map(\.side))
     }
 
-    /// The partner's family goes on whichever side the keeper's own parents don't use. When the keeper's
-    /// parents already use both sides, no side is safe, so it stays with the keeper until they choose.
+    /// Each partner's family gets its own line (protocol 1.2), so one marriage's children never see the other
+    /// partner's family by default, and the keeper's brothers never see a partner's family. An existing line for
+    /// that partner's relatives is reused; otherwise a new line "<Name>'s family" is made with the first relative.
     private func partnersFamily(of partner: UUID) -> Placement {
-        let used = Set(rootParentSides())
-        // Another partner's family (an earlier or later marriage) already on a side: that side is taken too,
-        // so one partner's children never see the other partner's parents by default.
-        let others = Set(otherPartnersFamilySides(besides: partner))
-        func free(_ s: Side) -> Bool { !others.contains(s) }
-        if used == [.sideA], free(.sideB) { return Placement(side: .sideB) }
-        if used == [.sideB], free(.sideA) { return Placement(side: .sideA) }
-        // With no parent of the keeper placed yet, no side is known to be safe.
-        return Placement(side: .sideB, isPrivate: true)
+        let relatives = (graph.parents(of: partner) + graph.siblings(of: partner)).compactMap { graph.people[$0] }
+        let own = relatives.filter { !$0.isPrivate && $0.side.isLine }.map(\.side)
+        let blocked = Set(rootParentSides()).union(otherPartnersFamilySides(besides: partner))
+        if let line = own.first(where: { !blocked.contains($0) }) { return Placement(side: line) }
+        guard canAddLine else { return Placement(side: .core, isPrivate: true) }
+        let name = graph.people[partner].map { "\($0.givenName)'s family" } ?? "Partner's family"
+        let used = Dictionary(grouping: lines, by: \.colorIndex).mapValues(\.count)
+        let color = (0..<LineData.colorCount).min { (used[$0] ?? 0, $0) < (used[$1] ?? 0, $1) } ?? 0
+        let line = LineData(id: .newLine(), name: name, colorIndex: color,
+                            sortIndex: (lines.map(\.sortIndex).max() ?? 1) + 1).cleaned
+        return Placement(side: line.id, newLine: line)
     }
 
     func defaultOptions(for relation: AddRelation, of anchor: PersonData) -> AddOptions {
         let p = suggestedPlacement(for: relation, of: anchor)
-        var o = AddOptions(side: p.side, isPrivate: p.isPrivate)
+        var o = AddOptions(side: p.side, isPrivate: p.isPrivate, newLine: p.newLine)
         if relation == .child {
             // The other parent is assumed only when there is exactly one current partner (or one partner at all).
             let current = graph.currentPartners(of: anchor.id), all = graph.partners(of: anchor.id)
@@ -275,21 +295,28 @@ struct FamilyBuilder {
             for s in added { for p in parents { parent(p, s.id) } }
         }
 
-        return newPeople.map(RecordPayload.person) + links.map(RecordPayload.relationship)
+        // A new line's name record goes first (protocol 1.2, item 4), once.
+        var lineRecord: [RecordPayload] = []
+        if let line = options.newLine, line.id == options.side, !options.isPrivate, !anchor.isPrivate,
+           !lines.contains(where: { $0.id == line.id }) {
+            lineRecord = [.line(line)]
+        }
+        return lineRecord + newPeople.map(RecordPayload.person) + links.map(RecordPayload.relationship)
     }
 
     /// Adds up to two parents, each with their own placement, and records them as partners of each other (or of
     /// the one parent already there). Used when the two parents may belong to different sides.
     func planParents(_ rows: [(QuickPerson, AddOptions)], of anchor: PersonData) -> [RecordPayload] {
         var people = Array(graph.people.values), rels = graph.relationships
-        var out: [RecordPayload] = [], added: [UUID] = []
+        var out: [RecordPayload] = [], added: [UUID] = [], known = lines.isEmpty ? Self.startingLines : lines
         let before = graph.parents(of: anchor.id)
         for (q, o) in rows where !q.isEmpty {
             var options = o
             options.partnerOfOtherParent = false
-            let step = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: rootID)
+            let step = FamilyBuilder(graph: FamilyGraph(people: people, relationships: rels), rootID: rootID, lines: known)
                 .plan(adding: [q], as: .parent, of: anchor, options: options)
             for p in step {
+                if case .line(let l) = p { known.append(l) }
                 if case .person(let d) = p { people.append(d); added.append(d.id) }
                 if case .relationship(let r) = p { rels.append(r) }
             }

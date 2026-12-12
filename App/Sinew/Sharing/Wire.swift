@@ -1,12 +1,40 @@
 import CryptoKit
 import Foundation
 
-/// Scopes are the unit of access, each with its own key per epoch.
-enum Scope: String, Codable, CaseIterable, Comparable {
-    case core, sideA, sideB, `private`
+/// Scopes are the unit of access, each with its own key per epoch: `core`, `private`, or one family line
+/// (protocol 1.2, item 1). Anything not matching the pattern fails to decode.
+struct Scope: RawRepresentable, Hashable, Codable, Comparable, Sendable {
+    let rawValue: String
+    init?(rawValue: String) {
+        guard rawValue == "private" || Side.isValid(rawValue) else { return nil }
+        self.rawValue = rawValue
+    }
+    init(side: Side) { rawValue = side.rawValue }
+    private init(unchecked: String) { rawValue = unchecked }
 
-    static func < (a: Scope, b: Scope) -> Bool { a.order < b.order }
-    private var order: Int { [.core: 0, .sideA: 1, .sideB: 1, .private: 2][self]! }
+    static let core = Scope(unchecked: "core")
+    static let `private` = Scope(unchecked: "private")
+    static let sideA = Scope(unchecked: "sideA")
+    static let sideB = Scope(unchecked: "sideB")
+    /// The scopes every family starts with (protocol 1.2, item 1). Later lines are added as they are made.
+    static let initial: [Scope] = [.core, .sideA, .sideB, .private]
+
+    /// The family line this scope is, or nil for `core` and `private`.
+    var line: Side? { self == .core || self == .private ? nil : Side(rawValue: rawValue) }
+
+    static func < (a: Scope, b: Scope) -> Bool { (a.order, a.rawValue) < (b.order, b.rawValue) }
+    private var order: Int { self == .core ? 0 : self == .private ? 2 : 1 }
+
+    init(from decoder: Decoder) throws {
+        let s = try decoder.singleValueContainer().decode(String.self)
+        guard let v = Scope(rawValue: s) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Bad scope"))
+        }
+        self = v
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer(); try c.encode(rawValue)
+    }
 }
 
 enum Role: String, Codable, CaseIterable, Identifiable {
@@ -296,8 +324,10 @@ struct Invite: Equatable {
               let p = value("p"), p.count == 64, Data(hex: p) != nil,
               let s = value("s").flatMap(Data.init(base64URL:)), s.count == 32,
               let role = value("r").flatMap(Role.init(rawValue:)), role != .keeper else { return nil }
-        let scopes = (value("c") ?? "").split(separator: ",").compactMap { Scope(rawValue: String($0)) }
-        guard scopes.contains(.core), !scopes.contains(.private) else { return nil }
+        // An invalid scope refuses the whole invitation; nothing is silently dropped (protocol 1.2, item 7).
+        let parts = (value("c") ?? "").split(separator: ",").map(String.init)
+        let scopes = parts.compactMap { Scope(rawValue: $0) }
+        guard scopes.count == parts.count, scopes.contains(.core), !scopes.contains(.private) else { return nil }
         self.init(familyID: f, pin: p, secret: s, role: role, scopes: scopes)
     }
 }

@@ -41,8 +41,9 @@ struct MembersView: View {
                                 Text(m.role.label).font(.caption).foregroundStyle(Palette.muted)
                             }
                             Spacer()
-                            if m.scopes.contains(.sideA) { Tag(text: app.settingsData.sideAName.replacingOccurrences(of: " side", with: ""), kind: .sideA) }
-                            if m.scopes.contains(.sideB) { Tag(text: app.settingsData.sideBName.replacingOccurrences(of: " side", with: ""), kind: .sideB) }
+                            ForEach(app.lines.filter { m.scopes.contains(Scope(side: $0.id)) }) { l in
+                                Tag(text: SideTag.shortName(l.name), kind: .line(l.colorIndex))
+                            }
                         }
                         .swipeActions { Button("Remove", role: .destructive) { removing = m } }
                         .accessibilityAction(named: "Remove") { removing = m }
@@ -52,7 +53,7 @@ struct MembersView: View {
                     Section { LabeledContent("Last shared", value: last.formatted(date: .abbreviated, time: .shortened)) }
                 }
             }
-            if let e = sync.lastError { Text(e).foregroundStyle(Palette.rosewood) }
+            if let e = sync.lastError { Text(e).foregroundStyle(Palette.error) }
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
@@ -78,8 +79,7 @@ struct InviteView: View {
     @EnvironmentObject private var sync: SyncEngine
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Person.givenName) private var people: [Person]
-    @State private var shareA = true
-    @State private var shareB = false
+    @State private var shared: Set<Side> = []
     @State private var role: Role = .contributor
     @State private var personID: UUID?
     @State private var invite: Invite?
@@ -96,11 +96,14 @@ struct InviteView: View {
                     }
                 }
                 Section {
-                    Toggle(app.settingsData.sideAName, isOn: $shareA).tint(Palette.rosewood)
-                    Toggle(app.settingsData.sideBName, isOn: $shareB).tint(Palette.sage)
+                    ForEach(app.lines) { l in
+                        Toggle(l.name, isOn: Binding(get: { shared.contains(l.id) },
+                                                     set: { if $0 { shared.insert(l.id) } else { shared.remove(l.id) } }))
+                            .tint(Palette.mulberry)
+                    }
                     Label("Your private items stay with you", systemImage: "lock.fill").foregroundStyle(Palette.muted)
                 } header: { Text("What can they see?") } footer: {
-                    Text("Everyone invited sees your immediate family. Health for your immediate family and children stays private unless you share an entry.")
+                    Text("Everyone invited sees your immediate family. Health for your immediate family and children stays private unless you share an entry. Relatives can see how many family lines there are, but not the names or people in lines they aren't given.")
                 }
                 Section {
                     Picker("Access", selection: $role) {
@@ -131,7 +134,7 @@ struct InviteView: View {
                     }
                 }
             }
-            if let e = error ?? sync.lastError { Text(e).foregroundStyle(Palette.rosewood) }
+            if let e = error ?? sync.lastError { Text(e).foregroundStyle(Palette.error) }
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
@@ -143,8 +146,7 @@ struct InviteView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Show code") {
                         var scopes: [Scope] = [.core]
-                        if shareA { scopes.append(.sideA) }
-                        if shareB { scopes.append(.sideB) }
+                        scopes += app.lines.filter { shared.contains($0.id) }.map { Scope(side: $0.id) }
                         do { invite = try sync.makeInvite(role: role, scopes: scopes) } catch { self.error = "Only the keeper can invite." }
                     }
                 }

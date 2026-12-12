@@ -64,7 +64,7 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(patterns[0].relativeIDs.count, 2, "A spouse is not a blood relative")
         XCTAssertEqual(patterns[0].firstDegreeCount, 1)
         XCTAssertEqual(patterns[0].earliestOnset, 58)
-        let sentence = HealthPatterns.sentence(patterns[0], settings: SettingsData(familyName: "D", sideAName: "A", sideBName: "B"))
+        let sentence = HealthPatterns.sentence(patterns[0], settings: SettingsData(familyName: "D"))
         XCTAssertFalse(sentence.lowercased().contains("risk"))
         XCTAssertFalse(sentence.lowercased().contains("diagnos"))
     }
@@ -97,6 +97,6 @@ final class LogicTests: XCTestCase {
         // Graham's parents can never be given the private scope.
         let readable = ScopePolicy.readable(by: [.core, .sideA, .private], role: .contributor)
         XCTAssertFalse(readable.contains(.private))
-        XCTAssertEqual(ScopePolicy.readable(by: [], role: .keeper), Set(Scope.allCases))
+        XCTAssertEqual(ScopePolicy.readable(by: [], role: .keeper), Set(Scope.initial))
     }
 }

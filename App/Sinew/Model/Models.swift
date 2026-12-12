@@ -18,6 +18,24 @@ final class FamilySettings {
     }
 }
 
+/// A family line kept on this phone (protocol 1.2): its name and color. The keeper's phone always holds every line,
+/// so names never depend on the relay.
+@Model
+final class FamilyLine {
+    @Attribute(.unique) var id: String
+    var name: String
+    var colorIndex: Int
+    var sortIndex: Int
+
+    init(_ d: LineData) {
+        id = d.id.rawValue; name = d.name; colorIndex = d.colorIndex; sortIndex = d.sortIndex
+    }
+    func apply(_ d: LineData) { name = d.name; colorIndex = d.colorIndex; sortIndex = d.sortIndex }
+    var data: LineData? {
+        Side(rawValue: id).map { LineData(id: $0, name: name, colorIndex: colorIndex, sortIndex: sortIndex).cleaned }
+    }
+}
+
 @Model
 final class Person {
     @Attribute(.unique) var id: UUID
@@ -393,7 +411,7 @@ enum SuggestionStatus: String, Codable { case waiting, sent, approved, declined,
 
 enum SinewSchema {
     static let models: [any PersistentModel.Type] = [
-        FamilySettings.self, Person.self, Relationship.self, Condition.self, Story.self, PhotoItem.self, DocumentItem.self,
+        FamilySettings.self, FamilyLine.self, Person.self, Relationship.self, Condition.self, Story.self, PhotoItem.self, DocumentItem.self,
         FamilyLink.self, MemberProfile.self, SyncRecord.self, SyncedBlob.self, SuggestionItem.self,
     ]
 }

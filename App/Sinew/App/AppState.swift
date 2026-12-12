@@ -37,6 +37,11 @@ final class AppState: ObservableObject {
         self.vault = vault
         AttachmentStore.shared.vault = vault
         sync = SyncEngine(store: FamilyStore(context: container.mainContext), identity: identity, vault: vault)
+        FamilyStore(context: container.mainContext).ensureLines()
+        lines = FamilyStore(context: container.mainContext).lines()
+        saveObserver = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadLines() }
+        }
     }
 
     var store: FamilyStore { FamilyStore(context: container.mainContext) }
@@ -51,7 +56,25 @@ final class AppState: ObservableObject {
     var isWaitingToJoin: Bool { link != nil && link?.role != .keeper && settings == nil }
 
     var settingsData: SettingsData {
-        settings?.data ?? SettingsData(familyName: "Family", sideAName: "Mom's side", sideBName: "Dad's side")
+        settings?.data ?? SettingsData(familyName: "Family")
+    }
+
+    /// The family's lines in display order (protocol 1.2), reloaded whenever the database saves, so every box in
+    /// the tree can ask for its line's name and color without a fetch.
+    @Published private(set) var lines: [LineData] = []
+    private var saveObserver: NSObjectProtocol?
+    func reloadLines() { let l = store.lines(); if l != lines { lines = l } }
+    func lineName(_ side: Side) -> String {
+        side == .core ? "Immediate family" : lines.first { $0.id == side }?.name ?? "Family line"
+    }
+    func lineColor(_ side: Side) -> Int? { side == .core ? nil : lines.first { $0.id == side }?.colorIndex }
+    var canAddLine: Bool { lines.count < LineData.maxLines }
+
+    /// A new line record, not yet saved: the next free color and the end of the list.
+    func newLine(named name: String) -> LineData {
+        let used = Dictionary(grouping: lines, by: \.colorIndex).mapValues(\.count)
+        let color = (0..<LineData.colorCount).min { (used[$0] ?? 0, $0) < (used[$1] ?? 0, $1) } ?? 0
+        return LineData(id: .newLine(), name: name, colorIndex: color, sortIndex: (lines.map(\.sortIndex).max() ?? -1) + 1).cleaned
     }
 
     var keeperPersonID: UUID? {
@@ -92,6 +115,8 @@ final class AppState: ObservableObject {
         container.mainContext.insert(me)
         let s = FamilySettings(familyName: familyName, sideAName: sideA, sideBName: sideB, keeperID: me.id)
         container.mainContext.insert(s)
+        container.mainContext.insert(FamilyLine(LineData(id: .sideA, name: sideA, colorIndex: 0, sortIndex: 0).cleaned))
+        container.mainContext.insert(FamilyLine(LineData(id: .sideB, name: sideB, colorIndex: 1, sortIndex: 1).cleaned))
         try? container.mainContext.save()
         showInterview = true
         objectWillChange.send()
@@ -146,6 +171,7 @@ final class AppState: ObservableObject {
         case .photo: return "Photo saved."
         case .document: return "Document saved."
         case .settings: return "Saved."
+        case .line(let l): return "\(l.name) saved."
         case .member: return nil
         case .deletion: return "Removed."
         }

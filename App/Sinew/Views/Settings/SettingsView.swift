@@ -6,8 +6,6 @@ struct SettingsView: View {
     @EnvironmentObject private var lock: LockManager
     @EnvironmentObject private var sync: SyncEngine
     @State private var familyName = ""
-    @State private var sideA = ""
-    @State private var sideB = ""
     @State private var exportURL: URL?
     @State private var confirmExport = false
     @State private var confirmErase = false
@@ -18,11 +16,10 @@ struct SettingsView: View {
             if app.isKeeper {
                 Section("Family") {
                     TextField("Family name", text: $familyName)
-                    TextField("First side", text: $sideA)
-                    TextField("Second side", text: $sideB)
-                    Button("Save names") {
-                        Task { _ = await app.commit(.settings(SettingsData(familyName: familyName, sideAName: sideA, sideBName: sideB))) }
+                    Button("Save family name") {
+                        Task { _ = await app.commit(.settings(SettingsData(familyName: familyName))) }
                     }
+                    NavigationLink("Family lines (\(app.lines.count))") { FamilyLinesView() }
                 }
                 Section { NavigationLink("Family sharing") { MembersView() } }
             } else if let link = app.link {
@@ -62,7 +59,7 @@ struct SettingsView: View {
             guard !loaded else { return }
             loaded = true
             let s = app.settingsData
-            familyName = s.familyName; sideA = s.sideAName; sideB = s.sideBName
+            familyName = s.familyName
         }
         .alert("Save an encrypted backup?", isPresented: $confirmExport) {
             Button("Save") { makeBackup() }
@@ -134,8 +131,9 @@ struct PassDownView: View {
                         HStack {
                             Text(m.name).foregroundStyle(Palette.ink)
                             Spacer()
-                            if m.scopes.contains(.sideA) { Tag(text: app.settingsData.sideAName.replacingOccurrences(of: " side", with: ""), kind: .sideA) }
-                            if m.scopes.contains(.sideB) { Tag(text: app.settingsData.sideBName.replacingOccurrences(of: " side", with: ""), kind: .sideB) }
+                            ForEach(app.lines.filter { m.scopes.contains(Scope(side: $0.id)) }) { l in
+                                Tag(text: SideTag.shortName(l.name), kind: .line(l.colorIndex))
+                            }
                         }
                         .cardStyle(padding: 12)
                     }

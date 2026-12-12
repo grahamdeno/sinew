@@ -1,10 +1,66 @@
 import Foundation
 
-/// Which family line a person belongs to. Sides are the unit that will carry their own encryption key when
-/// sharing arrives; `core` people (the keeper, siblings, spouse, children) appear on every side.
-enum Side: String, Codable, CaseIterable, Identifiable {
-    case core, sideA, sideB
+/// Which family line a person belongs to: `core` (the keeper, partners, brothers and sisters, children, shown on
+/// every line) or one family line. Each line will carry its own sharing key (protocol 1.2). The first two lines keep
+/// the IDs `sideA` and `sideB`; later lines are `ln-` plus 16 lowercase hex characters.
+struct Side: RawRepresentable, Hashable, Codable, Identifiable, Sendable {
+    let rawValue: String
+    init?(rawValue: String) {
+        guard Self.isValid(rawValue) else { return nil }
+        self.rawValue = rawValue
+    }
+    private init(unchecked: String) { rawValue = unchecked }
     var id: String { rawValue }
+
+    static let core = Side(unchecked: "core")
+    static let sideA = Side(unchecked: "sideA")
+    static let sideB = Side(unchecked: "sideB")
+
+    /// A new line with 64 random bits.
+    static func newLine() -> Side {
+        var g = SystemRandomNumberGenerator()
+        return Side(unchecked: "ln-" + String(format: "%016llx", g.next() as UInt64))
+    }
+
+    var isLine: Bool { self != .core }
+
+    static func isValid(_ s: String) -> Bool {
+        if s == "core" || s == "sideA" || s == "sideB" { return true }
+        guard s.hasPrefix("ln-"), s.count == 19 else { return false }
+        return s.dropFirst(3).allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
+
+    init(from decoder: Decoder) throws {
+        let s = try decoder.singleValueContainer().decode(String.self)
+        guard let v = Side(rawValue: s) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Bad family line"))
+        }
+        self = v
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer(); try c.encode(rawValue)
+    }
+}
+
+/// A family line's name and look. Sealed under the line's own scope as record `line` (protocol 1.2, item 4).
+struct LineData: Codable, Equatable, Identifiable, Sendable {
+    var id: Side
+    var name: String
+    var colorIndex: Int = 0
+    var sortIndex: Int = 0
+
+    static let maxNameLength = 40
+    static let maxLines = 12
+    static let colorCount = 4
+
+    /// Names are capped and colors clamped, whoever wrote the record.
+    var cleaned: LineData {
+        var c = self
+        c.name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxNameLength))
+        if c.name.isEmpty { c.name = "Family line" }
+        c.colorIndex = ((colorIndex % Self.colorCount) + Self.colorCount) % Self.colorCount
+        return c
+    }
 }
 
 enum RelationshipKind: String, Codable, CaseIterable {

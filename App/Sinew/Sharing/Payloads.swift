@@ -120,12 +120,27 @@ struct MemberData: Codable, Equatable {
 
 struct SettingsData: Codable, Equatable {
     var familyName: String
-    var sideAName: String
-    var sideBName: String
+    /// Read from records written before protocol 1.2, never written now (line names live in `line` records).
+    var sideAName: String?
+    var sideBName: String?
+
+    init(familyName: String) { self.familyName = familyName }
+
+    enum CodingKeys: String, CodingKey { case familyName, sideAName, sideBName }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        familyName = try c.decode(String.self, forKey: .familyName)
+        sideAName = try c.decodeIfPresent(String.self, forKey: .sideAName)
+        sideBName = try c.decodeIfPresent(String.self, forKey: .sideBName)
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(familyName, forKey: .familyName)
+    }
 }
 
 enum RecordType: String, Codable {
-    case person, relationship, condition, story, photo, document, member, settings
+    case person, relationship, condition, story, photo, document, member, settings, line
 }
 
 /// `type` travels inside the ciphertext (protocol 1.1, item 11).
@@ -138,9 +153,12 @@ enum RecordPayload: Codable, Equatable {
     case document(DocumentData)
     case member(MemberData)
     case settings(SettingsData)
+    case line(LineData)
     case deletion(type: RecordType, recordID: String)
 
     static let settingsRecordID = "settings"
+    /// Every line's name record has this ID; the envelope's scope says which line (protocol 1.2, item 4).
+    static let lineRecordID = "line"
 
     var recordID: String {
         switch self {
@@ -152,6 +170,7 @@ enum RecordPayload: Codable, Equatable {
         case .document(let d): return d.id.uuidString
         case .member(let d): return "member-\(d.memberID)"
         case .settings: return Self.settingsRecordID
+        case .line: return Self.lineRecordID
         case .deletion(_, let id): return id
         }
     }
@@ -166,6 +185,7 @@ enum RecordPayload: Codable, Equatable {
         case .document: return .document
         case .member: return .member
         case .settings: return .settings
+        case .line: return .line
         case .deletion(let t, _): return t
         }
     }
@@ -183,6 +203,7 @@ enum RecordPayload: Codable, Equatable {
         case .document(let d): return d.title.isEmpty ? "A document" : d.title
         case .member(let d): return d.name
         case .settings(let d): return d.familyName
+        case .line(let d): return d.name
         case .deletion: return "Remove an item"
         }
     }
@@ -197,6 +218,7 @@ enum RecordPayload: Codable, Equatable {
         case .document: return "Document"
         case .member: return "Member"
         case .settings: return "Family"
+        case .line: return "Family line"
         }
     }
 
@@ -205,10 +227,17 @@ enum RecordPayload: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let type = try c.decode(RecordType.self, forKey: .type)
+        let recordID = try c.decodeIfPresent(String.self, forKey: .recordID)
+        // Protocol 1.2, item 4: a line record lives only at record ID "line", nothing else lives there, and a line
+        // is never deleted by a record (it is retired in the manifest).
+        let bad = DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "Bad line record"))
         if try c.decodeIfPresent(Bool.self, forKey: .deleted) == true {
-            self = .deletion(type: type, recordID: try c.decode(String.self, forKey: .recordID))
+            guard let recordID, type != .line, recordID != Self.lineRecordID else { throw bad }
+            self = .deletion(type: type, recordID: recordID)
             return
         }
+        if (type == .line) != (recordID == Self.lineRecordID) && recordID != nil { throw bad }
+        if type == .line && recordID == nil { throw bad }
         switch type {
         case .person: self = .person(try c.decode(PersonData.self, forKey: .data))
         case .relationship: self = .relationship(try c.decode(RelationshipData.self, forKey: .data))
@@ -218,6 +247,7 @@ enum RecordPayload: Codable, Equatable {
         case .document: self = .document(try c.decode(DocumentData.self, forKey: .data))
         case .member: self = .member(try c.decode(MemberData.self, forKey: .data))
         case .settings: self = .settings(try c.decode(SettingsData.self, forKey: .data))
+        case .line: self = .line(try c.decode(LineData.self, forKey: .data).cleaned)
         }
     }
 
@@ -234,6 +264,7 @@ enum RecordPayload: Codable, Equatable {
         case .document(let d): try c.encode(d, forKey: .data)
         case .member(let d): try c.encode(d, forKey: .data)
         case .settings(let d): try c.encode(d, forKey: .data)
+        case .line(let d): try c.encode(d, forKey: .data)
         case .deletion: try c.encode(true, forKey: .deleted)
         }
     }

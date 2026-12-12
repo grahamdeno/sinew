@@ -34,7 +34,7 @@ struct InboxView: View {
                         .cardStyle()
                     }
                 }
-                if let e = sync.lastError { Text(e).font(.footnote).foregroundStyle(Palette.rosewood) }
+                if let e = sync.lastError { Text(e).font(.footnote).foregroundStyle(Palette.error) }
             }
             .padding(20)
         }
@@ -73,7 +73,7 @@ struct SuggestionCard: View {
                 HStack { Tag(text: (p.isDeletion ? "Remove " : "New ") + p.kindLabel.lowercased(), kind: .gold); Spacer() }
                 Text(p.summary).font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
                 detail(p)
-                AudienceLabel(scope: app.store.policy.scope(for: p), settings: app.settingsData)
+                AudienceLabel(scope: app.store.policy.scope(for: p))
             }
             if !item.note.isEmpty { Text("“\(item.note)”").font(.subheadline).italic().foregroundStyle(Palette.muted) }
             HStack(spacing: 10) {
