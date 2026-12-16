@@ -108,6 +108,7 @@ struct RestoreView: View {
     @State private var code = ""
     @State private var error: String?
     @State private var working = false
+    @State private var scanning = false
 
     var body: some View {
         Form {
@@ -117,7 +118,11 @@ struct RestoreView: View {
                 }
             }
             Section {
-                TextField("Type or paste your recovery code", text: $code, axis: .vertical)
+                Button { scanning = true } label: {
+                    Label(code.isEmpty ? "Scan the recovery sheet" : "Code filled in from the sheet",
+                          systemImage: code.isEmpty ? "qrcode.viewfinder" : "checkmark.circle.fill")
+                }
+                TextField("Or type or paste your recovery code", text: $code, axis: .vertical)
                     .font(.system(.body, design: .monospaced))
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
                 // The system paste button: no permission prompt, and one tap.
@@ -132,6 +137,20 @@ struct RestoreView: View {
         .safeAreaInset(edge: .bottom) {
             Button(working ? "Restoring…" : "Restore") { Task { await restore() } }
                 .buttonStyle(PrimaryButtonStyle()).disabled(file == nil || code.count < 52 || working).padding()
+        }
+        .sheet(isPresented: $scanning) {
+            NavigationStack {
+                QRScannerView { text in
+                    // Only a Sinew recovery sheet fills the code; anything else is ignored. The code stays on this iPhone.
+                    if let found = RecoveryKit.code(fromScan: text) { code = found; error = nil }
+                    else { error = "That QR code isn't a Sinew recovery sheet." }
+                    scanning = false
+                }
+                .ignoresSafeArea()
+                .navigationTitle("Scan the recovery sheet")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } } }
+            }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             guard case .success(let url) = result else { return }
