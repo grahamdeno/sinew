@@ -133,6 +133,12 @@ struct FamilyCanvas: View {
             .onChange(of: people.map(\.id)) { _, ids in
                 fresh = Set(ids).subtracting(seen)
                 seen.formUnion(ids)
+                // Spring once: clear before the tree next rebuilds, so nobody springs in again.
+                if !fresh.isEmpty { Task { try? await Task.sleep(for: .seconds(0.8)); fresh = [] } }
+            }
+            // A chosen line that is gone, or chips that are hidden, never leave people faded.
+            .onChange(of: app.lines) { _, lines in
+                if let f = lineFilter, !lines.contains(where: { $0.id == f }) { lineFilter = nil }
             }
             // Centre once the new layout has placed the person (rects come from the current layout).
             .onChange(of: rects["centre:\(focus.id)"]) { if pendingCentre { centre(animated: true) } }
@@ -184,6 +190,7 @@ struct FamilyCanvas: View {
         case .person(let p, let note):
             PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id]) { tapped(p.id) }
                 .opacity(faded(p) ? 0.35 : 1)
+                .accessibilityValue(faded(p) ? "Outside the chosen family line" : "")
                 .modifier(SpringIn(active: fresh.contains(p.id) && !reduceMotion))
                 .contextMenu { Button("Open \(p.givenName)'s page", systemImage: "person.text.rectangle") { onOpen(p.id) } }
                 .accessibilityAction(named: "Open their page") { onOpen(p.id) }
@@ -226,6 +233,9 @@ struct FamilyCanvas: View {
     @ViewBuilder private var lineChips: some View {
         let counts = Dictionary(grouping: people.filter { $0.side.isLine }, by: \.side).mapValues(\.count)
         let lines = app.lines.filter { (counts[$0.id] ?? 0) > 0 }
+        if lines.count <= 1, lineFilter != nil {
+            Color.clear.frame(width: 0, height: 0).onAppear { lineFilter = nil }
+        }
         if lines.count > 1 {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Space.s) {
@@ -236,7 +246,7 @@ struct FamilyCanvas: View {
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { lineFilter = on ? nil : line.id }
                         } label: {
                             HStack(spacing: Space.xs) {
-                                if on { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                                if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).accessibilityHidden(true) }
                                 Text("\(SideTag.shortName(line.name)) · \(counts[line.id] ?? 0)")
                             }
                             .font(.caption.weight(.bold))
@@ -630,7 +640,12 @@ struct EmptyBox: View {
 /// A person who was just added grows out of the spot where the dashed box was, once. Off with Reduce Motion.
 private struct SpringIn: ViewModifier {
     let active: Bool
-    @State private var scale: CGFloat = 1
+    @State private var scale: CGFloat
+
+    init(active: Bool) {
+        self.active = active
+        _scale = State(initialValue: active ? 0.6 : 1)
+    }
 
     func body(content: Content) -> some View {
         content

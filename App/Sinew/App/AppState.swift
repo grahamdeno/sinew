@@ -233,6 +233,8 @@ final class AppState: ObservableObject {
         sync.vault = nil
         recoveryCodeSaved = false
         UserDefaults.standard.removeObject(forKey: "retiredLines")
+        UserDefaults.standard.removeObject(forKey: "lastBackupAt")
+        UserDefaults.standard.removeObject(forKey: "lastBackupItems")
         objectWillChange.send()
     }
 }

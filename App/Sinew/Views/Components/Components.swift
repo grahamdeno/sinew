@@ -177,7 +177,8 @@ struct ShareSheet: UIViewControllerRepresentable {
     var onComplete: ((Bool) -> Void)? = nil
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let c = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        c.completionWithItemsHandler = { _, completed, _, _ in onComplete?(completed) }
+        // Copying isn't keeping a copy anywhere, so it doesn't count as saved or sent.
+        c.completionWithItemsHandler = { type, completed, _, _ in onComplete?(completed && type != .copyToPasteboard) }
         return c
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}

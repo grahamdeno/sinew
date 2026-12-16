@@ -92,6 +92,12 @@ struct TreeView: View {
                     Button(drawnAnyway ? "List" : "Tree") { drawnAnyway.toggle() }
                         .accessibilityLabel(drawnAnyway ? "Show as a list" : "Show the drawn tree")
                 }
+                if showList && app.canEdit {
+                    // The list has no dashed boxes, so adding is a button here.
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { adding = true } label: { Label("Add someone", systemImage: "person.badge.plus") }
+                    }
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if app.isKeeper {
