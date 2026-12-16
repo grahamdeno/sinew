@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -9,9 +10,6 @@ struct JoinFamilyView: View {
     @State private var invite: Invite?
     @State private var name = ""
     @State private var scanning = false
-    /// The code as it came from a scan; once edited, the label goes back to "Scan".
-    @State private var scannedCode: String?
-    private var scanned: Bool { scannedCode != nil && scannedCode == code }
     @State private var error: String?
 
     var body: some View {
@@ -112,6 +110,9 @@ struct RestoreView: View {
     @State private var error: String?
     @State private var working = false
     @State private var scanning = false
+    /// The code as it came from a scan; once edited, the label goes back to "Scan".
+    @State private var scannedCode: String?
+    private var scanned: Bool { scannedCode != nil && scannedCode == code }
 
     var body: some View {
         Form {
@@ -121,7 +122,12 @@ struct RestoreView: View {
                 }
             }
             Section {
-                Button { scanning = true } label: {
+                Button {
+                    // With the camera refused, say how to allow it rather than showing a black screen.
+                    if AVCaptureDevice.authorizationStatus(for: .video) == .denied || AVCaptureDevice.authorizationStatus(for: .video) == .restricted {
+                        error = "Sinew can't use the camera. Allow it in Settings > Sinew > Camera, or type the code."
+                    } else { scanning = true }
+                } label: {
                     Label(scanned ? "Code filled in from the sheet" : "Scan the recovery sheet",
                           systemImage: scanned ? "checkmark.circle.fill" : "qrcode.viewfinder")
                 }

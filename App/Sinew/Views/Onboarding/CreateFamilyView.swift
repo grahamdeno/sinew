@@ -107,18 +107,19 @@ enum RecoveryKit {
         prefix + code.filter { !$0.isWhitespace }.uppercased()
     }
 
-    /// The code from a scanned QR, or nil if it isn't a Sinew recovery sheet.
+    /// The code from a scanned QR, or nil if it isn't a complete, valid Sinew recovery code.
     static func code(fromScan text: String) -> String? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.count <= 120, t.uppercased().hasPrefix(prefix) else { return nil }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard t.count <= 120, t.hasPrefix(prefix) else { return nil }
         let code = String(t.dropFirst(prefix.count))
-        return code.isEmpty ? nil : code
+        return RecoveryCode.decode(code) != nil ? code : nil
     }
 
     static var fileURL: URL { FileManager.default.temporaryDirectory.appendingPathComponent("Sinew recovery sheet.pdf") }
 
     static func makeFile(code: String) -> URL? {
         remove(fileURL) // a copy left behind if the app was closed while sharing
+        guard RecoveryCode.decode(code) != nil else { return nil }
         let page = CGRect(x: 0, y: 0, width: 612, height: 792)
         let data = UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
             ctx.beginPage()
@@ -131,13 +132,14 @@ enum RecoveryKit {
                 return y + ceil(h) + 14
             }
             var y = draw("Sinew recovery sheet", .systemFont(ofSize: 26, weight: .semibold), y: 60)
-            y = draw("Keep this somewhere safe, like with your will. With your backup file, it opens the family record on a new iPhone. Anyone holding it can open the backup.", .systemFont(ofSize: 13), y: y)
-            if let qr = QRCodeView.make(qrText(code: code)) {
+            y = draw("Keep this somewhere safe, like with your will. It opens your family record's backup on a new iPhone, and anyone holding it can open that backup. Don't send it by message or email.", .systemFont(ofSize: 13), y: y)
+            if let qr = QRCodeView.make(qrText(code: code), correction: "Q") {
                 qr.draw(in: CGRect(x: (page.width - 220) / 2, y: y + 6, width: 220, height: 220))
-                y += 240
+                y += 236
+                y = draw("Scan this only inside Sinew, on the Restore screen. Don't scan it with the Camera or another app.", .systemFont(ofSize: 11, weight: .semibold), y: y)
             }
             y = draw(code, .monospacedSystemFont(ofSize: 18, weight: .semibold), y: y)
-            _ = draw("To restore: open Sinew, tap Restore from a backup, choose the backup file, then scan this sheet or type the code.", .systemFont(ofSize: 12), y: y + 6)
+            _ = draw("To restore: open Sinew, tap Restore from a backup, choose your backup file, then tap Scan the recovery sheet, or type the code.", .systemFont(ofSize: 12), y: y + 6)
         }
         let url = fileURL
         do { try data.write(to: url, options: [.atomic, .completeFileProtection]) } catch { return nil }
