@@ -169,6 +169,7 @@ struct LinkExistingSheet: View {
     @State private var qualifier: RelationshipQualifier = .biological
     @State private var ended = false
     @State private var search = ""
+    @State private var parentName = ""
 
     /// Called after the link (or the contributor's suggestion of it) was saved.
     var onLinked: (() -> Void)? = nil
@@ -194,6 +195,7 @@ struct LinkExistingSheet: View {
                     ForEach(AddRelation.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: relation)
                 .listRowBackground(Color.clear)
             } header: { Text("\(person.givenName)'s …") }
             Section {
@@ -215,6 +217,11 @@ struct LinkExistingSheet: View {
                     Toggle("Former or late partner", isOn: $ended).tint(Palette.mulberry)
                 } else if relation != .sibling {
                     Picker("How they're related", selection: $qualifier) { ForEach(RelationshipQualifier.allCases) { Text($0.label).tag($0) } }
+                } else if needsParent {
+                    // Brothers and sisters are linked through a parent, and neither has one yet: add one right here.
+                    Text("Brothers and sisters are linked through a parent. Add their parent now, and both are linked.")
+                        .font(.footnote).foregroundStyle(Palette.muted)
+                    TextField("Their parent's first name", text: $parentName).textInputAutocapitalization(.words)
                 } else {
                     Text("Brothers and sisters are linked through their parents, so \(person.givenName) gets the same parents.")
                         .font(.footnote).foregroundStyle(Palette.muted)
@@ -228,7 +235,18 @@ struct LinkExistingSheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         }
-        .bottomAction(linkTitle, disabled: otherID == nil) { Task { await link() } }
+        .bottomAction(needsParent ? "Add their parent" : linkTitle,
+                      disabled: otherID == nil || (needsParent && parentName.trimmingCharacters(in: .whitespaces).isEmpty)) {
+            Task { await link() }
+        }
+    }
+
+    /// Linking two people as brother or sister when neither has a parent recorded.
+    private var needsParent: Bool {
+        // Keeper only: a contributor's three suggestions could be approved apart, leaving links to nobody.
+        guard app.isKeeper, relation == .sibling, let other = otherID else { return false }
+        let graph = FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data))
+        return graph.familyParents(of: other).isEmpty && graph.familyParents(of: person.id).isEmpty
     }
 
     private var linkTitle: String {
@@ -248,9 +266,18 @@ struct LinkExistingSheet: View {
             // Brothers and sisters share parents. Copy them only to whichever of the two has none recorded, so
             // nobody ends up with more than two parents.
             let theirs = graph.familyParents(of: other), mine = graph.familyParents(of: person.id)
-            if theirs.isEmpty && mine.isEmpty {
+            if theirs.isEmpty && mine.isEmpty && !app.isKeeper {
                 app.banner = "Add a parent to either of them first, then link them as brother or sister."
                 return
+            } else if theirs.isEmpty && mine.isEmpty {
+                let first = parentName.trimmingCharacters(in: .whitespaces)
+                guard !first.isEmpty else { return }
+                // Kept as private as either child; no last name guessed (it often differs).
+                let otherPrivate = people.first { $0.id == other }?.data.isPrivate ?? false
+                let parent = PersonData(givenName: first, side: person.side, isPrivate: person.isPrivate || otherPrivate)
+                payloads = [.person(parent),
+                            .relationship(RelationshipData(fromID: parent.id, toID: person.id, kind: .parent)),
+                            .relationship(RelationshipData(fromID: parent.id, toID: other, kind: .parent))]
             } else if mine.isEmpty {
                 for p in theirs { payloads.append(.relationship(RelationshipData(fromID: p, toID: person.id, kind: .parent))) }
             } else if theirs.isEmpty {

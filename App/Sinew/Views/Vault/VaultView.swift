@@ -193,7 +193,7 @@ struct DocumentRow: View {
                 Image(systemName: document.category.symbol).font(.title3).foregroundStyle(Palette.mulberryInk)
                     .frame(width: 40, height: 40).background(Palette.plumTint, in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(document.title.isEmpty ? "\(document.category.label) document" : document.title).font(.headline).foregroundStyle(Palette.ink)
+                    Text(document.title.isEmpty ? "\(document.category.label) document\(document.yearLabel.isEmpty ? "" : ", \(document.yearLabel)")" : document.title).font(.headline).foregroundStyle(Palette.ink)
                     Text([document.category.label, document.yearLabel].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(Palette.muted)
                 }
@@ -321,6 +321,7 @@ struct DocumentEditor: View {
             // A new document's category follows its title until the person picks one.
             if isNew, !categoryTouched, let guess = Self.category(for: title) { draft.category = guess }
         }
+        .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
         .confirmationDialog("Delete this document?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .document, recordID: draft.id.uuidString), note: note) { dismiss() } }

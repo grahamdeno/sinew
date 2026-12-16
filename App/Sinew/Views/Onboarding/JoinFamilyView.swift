@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -18,6 +19,10 @@ struct JoinFamilyView: View {
                     Label("Invitation found", systemImage: "checkmark.seal.fill").foregroundStyle(Palette.sageInk)
                     Text(invite.role == .contributor ? "You'll be able to view and suggest additions." : "You'll be able to view the family record.")
                         .font(.subheadline).foregroundStyle(Palette.muted)
+                    if invite.remote {
+                        Text("After you ask, call the keeper. Your screen will show a six-digit code to read out.")
+                            .font(.subheadline).foregroundStyle(Palette.muted)
+                    }
                 }
                 Section {
                     TextField("Your name", text: $name).textContentType(.name)
@@ -26,12 +31,20 @@ struct JoinFamilyView: View {
             } else {
                 Section {
                     Button { scanning = true } label: { Label("Scan the keeper's code", systemImage: "qrcode.viewfinder") }
+                    // An invitation sent by Messages: the whole message can be copied and pasted here (change 40).
+                    PasteButton(payloadType: String.self) { strings in
+                        Task { @MainActor in
+                            if let i = strings.lazy.compactMap({ Invite(pasted: $0) }).first { invite = i; error = nil }
+                            else { error = "That isn't a Sinew invitation. Copy the whole message the keeper sent." }
+                        }
+                    }
+                    .labelStyle(.titleAndIcon)
                 } footer: {
-                    Text("Ask the family keeper to open Invite a relative on their iPhone, then scan the code they show you.")
+                    Text("In the same room: scan the code on the keeper's iPhone. Sent by Messages: copy the whole message, then tap Paste.")
                 }
             }
             if !SyncEngine.isAvailable {
-                Text("Family sharing isn't switched on in this test build yet.").foregroundStyle(Palette.muted)
+                Text("Joining a family isn't available in this version. Everything stays on this iPhone.").foregroundStyle(Palette.muted)
             }
             if let error = error ?? sync.lastError { Text(error).foregroundStyle(Palette.error) }
         }
@@ -76,7 +89,20 @@ struct JoinWaitingView: View {
             Text("Waiting for the keeper").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
             Text("The keeper's iPhone shows your name. Once they tap Add, the family record appears here.")
                 .multilineTextAlignment(.center).foregroundStyle(Palette.muted)
-            if let code = sync.safetyCode() {
+            if let attempt = sync.joining {
+                // Joined by link: read the code to the keeper, who types it (change 40, J3).
+                if !attempt.failed.isEmpty {
+                    Text(attempt.failed).foregroundStyle(Palette.error).multilineTextAlignment(.center)
+                } else if let code = sync.joinCode {
+                    Text("Read this code to the keeper on a call").font(.headline).foregroundStyle(Palette.plumNoir)
+                    Text(code).font(.system(size: 44, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.plumNoir)
+                        .accessibilityLabel(code.filter(\.isNumber).map { String($0) }.joined(separator: " "))
+                    Text("If the keeper says it doesn't match, tap Cancel request below.")
+                        .font(.footnote).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+                } else {
+                    Text("Waiting for the keeper's iPhone to answer…").foregroundStyle(Palette.muted)
+                }
+            } else if let code = sync.safetyCode() {
                 Text("Their screen should show \(code)").font(.headline).foregroundStyle(Palette.plumNoir)
             }
             if let e = sync.lastError { Text(e).foregroundStyle(Palette.error).multilineTextAlignment(.center) }
@@ -92,6 +118,7 @@ struct JoinWaitingView: View {
         } message: { Text("You can ask the keeper for a new code later.") }
         .task {
             while !Task.isCancelled && app.isWaitingToJoin {
+                if sync.joining != nil { await sync.advanceRemoteJoin() }
                 await app.refreshSharing()
                 try? await Task.sleep(for: .seconds(5))
             }
@@ -108,6 +135,10 @@ struct RestoreView: View {
     @State private var code = ""
     @State private var error: String?
     @State private var working = false
+    @State private var scanning = false
+    /// The code as it came from a scan; once edited, the label goes back to "Scan".
+    @State private var scannedCode: String?
+    private var scanned: Bool { scannedCode != nil && scannedCode == code }
 
     var body: some View {
         Form {
@@ -117,7 +148,16 @@ struct RestoreView: View {
                 }
             }
             Section {
-                TextField("Type or paste your recovery code", text: $code, axis: .vertical)
+                Button {
+                    // With the camera refused, say how to allow it rather than showing a black screen.
+                    if AVCaptureDevice.authorizationStatus(for: .video) == .denied || AVCaptureDevice.authorizationStatus(for: .video) == .restricted {
+                        error = "Sinew can't use the camera. Allow it in Settings > Sinew > Camera, or type the code."
+                    } else { scanning = true }
+                } label: {
+                    Label(scanned ? "Code filled in from the sheet" : "Scan the recovery sheet",
+                          systemImage: scanned ? "checkmark.circle.fill" : "qrcode.viewfinder")
+                }
+                TextField("Or type or paste your recovery code", text: $code, axis: .vertical)
                     .font(.system(.body, design: .monospaced))
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
                 // The system paste button: no permission prompt, and one tap.
@@ -132,6 +172,20 @@ struct RestoreView: View {
         .safeAreaInset(edge: .bottom) {
             Button(working ? "Restoring…" : "Restore") { Task { await restore() } }
                 .buttonStyle(PrimaryButtonStyle()).disabled(file == nil || code.count < 52 || working).padding()
+        }
+        .sheet(isPresented: $scanning) {
+            NavigationStack {
+                QRScannerView { text in
+                    // Only a Sinew recovery sheet fills the code; anything else is ignored. The code stays on this iPhone.
+                    if let found = RecoveryKit.code(fromScan: text) { code = found; scannedCode = found; error = nil }
+                    else { error = "That QR code isn't a Sinew recovery sheet." }
+                    scanning = false
+                }
+                .ignoresSafeArea()
+                .navigationTitle("Scan the recovery sheet")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } } }
+            }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             guard case .success(let url) = result else { return }

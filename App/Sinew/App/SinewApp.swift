@@ -6,6 +6,11 @@ struct SinewApp: App {
     @StateObject private var app = AppState()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        // A recovery sheet left behind if the app was closed while sharing it.
+        RecoveryKit.remove(RecoveryKit.fileURL)
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

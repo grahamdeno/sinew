@@ -55,6 +55,7 @@ struct PersonView: View {
                         Text("Health").tag(Part.health)
                     }
                     .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: section)
                     content
                     AudienceLabel(scope: app.store.policy.scope(of: person.data))
                 }

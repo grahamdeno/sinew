@@ -13,6 +13,10 @@ final class MemoryRelayServer {
     var inbox: [String: HPKESeal.Sealed] = [:]
     var joins: [String: [JoinRequest]] = [:]
     var closedInvites = Set<String>()
+    /// Remote invitations: request bytes by invite, and answers and reveals by "invite/n" (change 40).
+    var rawJoins: [String: [Data]] = [:]
+    var keeperNonces: [String: Data] = [:]
+    var reveals: [String: Data] = [:]
     /// Fault injection: return true to store the write and then fail as if the reply were lost.
     var loseReply: (String) -> Bool = { _ in false }
     /// Fault injection: return true to fail before storing anything.
@@ -206,7 +210,62 @@ struct MemoryRelay: RelayAPI {
         try gate("closeInvite")
         guard try who().role == .keeper else { throw server.no(403) }
         server.joins[inviteID] = nil
+        server.rawJoins[inviteID] = nil
         server.closedInvites.insert(inviteID)
+    }
+
+    func postRemoteJoin(_ body: Data, inviteID: String) async throws {
+        try gate("remoteJoin")
+        guard !server.chain.isEmpty else { throw server.no(404) }
+        guard !server.closedInvites.contains(inviteID) else { throw server.no(410) }
+        let count = server.rawJoins[inviteID]?.count ?? 0
+        guard count < 5, !(count >= 3 && (try? WireJSON.decode(JoinRequest.self, body))?.commit != nil) else { throw server.no(429) }
+        server.rawJoins[inviteID, default: []].append(body)
+        if let j = try? WireJSON.decode(JoinRequest.self, body) { server.joins[inviteID, default: []].append(j) }
+    }
+
+    func rawJoins(_ inviteID: String) async throws -> [NumberedJoin] {
+        try gate("rawJoins")
+        guard try who().role == .keeper else { throw server.no(403) }
+        return (server.rawJoins[inviteID] ?? []).enumerated().map { NumberedJoin(n: $0.offset + 1, body: String(decoding: $0.element, as: UTF8.self)) }
+    }
+
+    private func open(_ inviteID: String, _ n: Int) throws {
+        guard !server.closedInvites.contains(inviteID) else { throw server.no(410) }
+        guard (1...(server.rawJoins[inviteID]?.count ?? 0)).contains(n) else { throw server.no(404) }
+    }
+
+    func putKeeperNonce(_ body: Data, inviteID: String, n: Int) async throws {
+        try gate("putKeeperNonce")
+        guard try who().role == .keeper else { throw server.no(403) }
+        try open(inviteID, n)
+        let k = "\(inviteID)/\(n)"
+        if let existing = server.keeperNonces[k] { if existing == body { return }; throw server.no(409) }
+        server.keeperNonces[k] = body
+        try after("putKeeperNonce")
+    }
+
+    func keeperNonce(inviteID: String, n: Int) async throws -> Data? {
+        try gate("keeperNonce")
+        guard !server.chain.isEmpty else { throw server.no(404) }
+        guard !server.closedInvites.contains(inviteID) else { throw server.no(410) }
+        return server.keeperNonces["\(inviteID)/\(n)"]
+    }
+
+    func putReveal(_ body: Data, inviteID: String, n: Int) async throws {
+        try gate("putReveal")
+        try open(inviteID, n)
+        let k = "\(inviteID)/\(n)"
+        guard server.keeperNonces[k] != nil else { throw server.no(409) }
+        if let existing = server.reveals[k] { if existing == body { return }; throw server.no(409) }
+        server.reveals[k] = body
+    }
+
+    func reveal(inviteID: String, n: Int) async throws -> Data? {
+        try gate("reveal")
+        guard try who().role == .keeper else { throw server.no(403) }
+        try open(inviteID, n)
+        return server.reveals["\(inviteID)/\(n)"]
     }
 
     func deleteFamily() async throws {

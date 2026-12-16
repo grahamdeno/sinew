@@ -95,6 +95,7 @@ struct SettingsView: View {
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { savingCode = false } } }
             }
         }
+        .sensoryFeedback(.warning, trigger: confirmErase) { _, shown in shown }
         .confirmationDialog(app.isKeeper ? "Erase everything?" : "Leave this family?", isPresented: $confirmErase, titleVisibility: .visible) {
             Button(app.isKeeper ? "Erase" : "Leave", role: .destructive) { app.eraseAll() }
         } message: {

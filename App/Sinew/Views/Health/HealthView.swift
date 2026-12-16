@@ -139,7 +139,7 @@ struct PatternCard: View {
                     if let p = people.first(where: { $0.id == id }) {
                         VStack(spacing: 2) {
                             InitialBadge(person: p.data, size: 32)
-                            Text(p.givenName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(1)
+                            Text(p.givenName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(2)
                         }
                     }
                 }
@@ -246,6 +246,7 @@ struct ConditionEditor: View {
         .bottomAction(needsConsent ? (app.role == .contributor ? "They agreed, suggest" : "They agreed, save")
                                    : (app.role == .contributor ? "Suggest" : "Save"),
                       disabled: draft.name.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } }
+        .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
         .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .condition, recordID: draft.id.uuidString), note: note) { dismiss() } }
