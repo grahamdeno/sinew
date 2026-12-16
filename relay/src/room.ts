@@ -265,7 +265,10 @@ export class FamilyRoom {
       return json(await this.chain());
     }
     if (section === "manifest" && m === "PUT" && a) return this.putManifest(req, Number(a));
-    if (section === "joins" && m === "POST" && a) return this.postJoin(req, a);
+    if (section === "joins" && m === "POST" && a && !b) return this.postJoin(req, a);
+    // Remote invites (proposal 1.3 draft, change 40): the relative is not a member yet, so these two are unsigned.
+    if (section === "joins" && a && b && c === "keeper" && m === "GET") return this.getKeeperNonce(a, b);
+    if (section === "joins" && a && b && c === "reveal" && m === "PUT") return this.putReveal(req, a, b);
 
     const cur = await this.current();
     if (!cur) throw new HttpError(404, "No such family");
@@ -432,9 +435,30 @@ export class FamilyRoom {
       case "joins": {
         if (!a || !ID.test(a)) throw new HttpError(400, "Bad invite");
         if (!isKeeper) throw new HttpError(403, "Only the keeper sees join requests");
+        if (b) {
+          const n = this.requestNumber(b);
+          if (c === "keeper" && m === "PUT") return this.putKeeperNonce(req, a, n, manifest.members.find((x) => x.memberID === who.id));
+          if (c === "reveal" && m === "GET") {
+            const v = await this.meta.get<string>(`joinreveal/${a}/${String(n).padStart(2, "0")}`);
+            if (v === undefined) throw new HttpError(404, "No reveal yet");
+            return { status: 200, body: enc.encode(v), contentType: "application/json" };
+          }
+          break;
+        }
+        // The exact bytes each phone sent, with their numbers, so both phones hash the same request (proposal 1.3).
+        if (m === "GET" && req.query.get("raw") === "1") {
+          const out = [];
+          for (const k of await this.meta.list(`join/${a}/`)) {
+            const v = await this.meta.get<string>(k);
+            if (v !== undefined) out.push({ n: Number(k.split("/")[2]), body: v });
+          }
+          return json(out);
+        }
         if (m === "GET") return json((await this.listJSON(`join/${a}/`)).map((x) => x.value));
         if (m === "DELETE") {
-          for (const k of await this.meta.list(`join/${a}/`)) await this.meta.delete(k);
+          for (const p of [`join/${a}/`, `joinkeeper/${a}/`, `joinreveal/${a}/`]) {
+            for (const k of await this.meta.list(p)) await this.meta.delete(k);
+          }
           await this.meta.put(`invite/${a}/closed`, true);
           return ok();
         }
@@ -600,13 +624,18 @@ export class FamilyRoom {
     if (!(await this.current())) throw new HttpError(404, "No such family");
     if (await this.meta.get(`invite/${inviteID}/closed`)) throw new HttpError(410, "This invite was already used");
     if (req.body.length > 4096) throw new HttpError(413, "Too large");
+    let remote = false;
     try {
       const j = JSON.parse(dec.decode(req.body));
       for (const f of ["signPub", "agreePub", "sealedName", "mac"]) if (typeof j[f] !== "string") throw new Error();
+      if (j.commit !== undefined && typeof j.commit !== "string") throw new Error();
+      remote = typeof j.commit === "string";
     } catch { throw new HttpError(400, "Malformed join request"); }
     const countKey = `invite/${inviteID}/count`;
     const n = ((await this.meta.get<number>(countKey)) ?? 0) + 1;
     if (n > 5) throw new HttpError(429, "Too many join requests for this invite");
+    // A second line only: the keeper's phone counts remote requests itself (proposal 1.3, K3).
+    if (remote && n > 3) throw new HttpError(429, "Too many join requests for this invite");
     const first = (await this.meta.get<number>(`invite/${inviteID}/first`)) ?? this.now();
     if (this.now() - first > 24 * 3_600_000) throw new HttpError(410, "This invite has expired");
     if (n === 1) {
@@ -623,6 +652,75 @@ export class FamilyRoom {
     await this.meta.put(`invite/${inviteID}/first`, first);
     await this.meta.put(countKey, n);
     await this.meta.put(`join/${inviteID}/${String(n).padStart(2, "0")}`, dec.decode(req.body));
+    return json({ ok: true, n });
+  }
+
+  private requestNumber(b: string): number {
+    if (!/^[0-9]{1,2}$/.test(b) || Number(b) < 1 || Number(b) > 5) throw new HttpError(400, "Bad request number");
+    return Number(b);
+  }
+
+  private async openRequest(inviteID: string, n: number): Promise<string> {
+    if (!ID.test(inviteID)) throw new HttpError(400, "Bad invite");
+    if (await this.meta.get(`invite/${inviteID}/closed`)) throw new HttpError(410, "This invite was closed");
+    const first = await this.meta.get<number>(`invite/${inviteID}/first`);
+    if (first === undefined || this.now() - first > 24 * 3_600_000) throw new HttpError(410, "This invite has expired");
+    const body = await this.meta.get<string>(`join/${inviteID}/${String(n).padStart(2, "0")}`);
+    if (body === undefined) throw new HttpError(404, "No such request");
+    return body;
+  }
+
+  /** Keeper: the signed keeper nonce for one remote request, written once (proposal 1.3, step 2). */
+  private async putKeeperNonce(req: RelayRequest, inviteID: string, n: number, keeper: ManifestMember | undefined): Promise<RelayResponse> {
+    const body = await this.openRequest(inviteID, n);
+    if (!("commit" in JSON.parse(body))) throw new HttpError(400, "This request has no commitment");
+    if (req.body.length > 1024) throw new HttpError(413, "Too large");
+    try {
+      const o = JSON.parse(dec.decode(req.body));
+      for (const f of ["keeperNonce", "keeperSignPub", "sig"]) if (typeof o[f] !== "string") throw new Error();
+      if (!keeper || o.keeperSignPub !== keeper.signPub) throw new HttpError(403, "Not this family's keeper");
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, "Malformed keeper nonce");
+    }
+    const k = `joinkeeper/${inviteID}/${String(n).padStart(2, "0")}`;
+    const existing = await this.meta.get<string>(k);
+    if (existing !== undefined) {
+      if (existing === dec.decode(req.body)) return ok();
+      throw new HttpError(409, "Already answered");
+    }
+    await this.meta.put(k, dec.decode(req.body));
+    return ok();
+  }
+
+  private async getKeeperNonce(inviteID: string, b: string): Promise<RelayResponse> {
+    const n = this.requestNumber(b);
+    if (!(await this.current())) throw new HttpError(404, "No such family");
+    await this.openRequest(inviteID, n);
+    const v = await this.meta.get<string>(`joinkeeper/${inviteID}/${String(n).padStart(2, "0")}`);
+    if (v === undefined) throw new HttpError(404, "Not answered yet");
+    return { status: 200, body: enc.encode(v), contentType: "application/json" };
+  }
+
+  /** Relative: reveals the nonce once the keeper has answered; written once (proposal 1.3, step 3). */
+  private async putReveal(req: RelayRequest, inviteID: string, b: string): Promise<RelayResponse> {
+    const n = this.requestNumber(b);
+    if (!(await this.current())) throw new HttpError(404, "No such family");
+    await this.openRequest(inviteID, n);
+    const tag = String(n).padStart(2, "0");
+    if ((await this.meta.get<string>(`joinkeeper/${inviteID}/${tag}`)) === undefined) throw new HttpError(409, "The keeper hasn't answered yet");
+    if (req.body.length > 512) throw new HttpError(413, "Too large");
+    try {
+      const o = JSON.parse(dec.decode(req.body));
+      for (const f of ["nonceJ", "mac"]) if (typeof o[f] !== "string") throw new Error();
+    } catch { throw new HttpError(400, "Malformed reveal"); }
+    const k = `joinreveal/${inviteID}/${tag}`;
+    const existing = await this.meta.get<string>(k);
+    if (existing !== undefined) {
+      if (existing === dec.decode(req.body)) return ok();
+      throw new HttpError(409, "Already revealed");
+    }
+    await this.meta.put(k, dec.decode(req.body));
     return ok();
   }
 }

@@ -371,13 +371,16 @@ struct Suggestion: Codable, Equatable {
 
 // MARK: Invites and joins
 
-/// What the keeper's invite QR code carries. In person only in build 1.
+/// What the keeper's invite QR code or link carries. `remote` marks an invitation sent as a link, which needs the
+/// safety-code check (proposal 1.3 draft, change 40). It only changes what the relative's phone shows: the keeper's
+/// phone keeps its own record of which invitations went out as links (K1), so removing it from a link gains nothing.
 struct Invite: Equatable {
     var familyID: String
     var pin: String
     var secret: Data
     var role: Role
     var scopes: [Scope]
+    var remote = false
 
     var inviteID: String { Data(secret.sha256.prefix(16)).hex }
 
@@ -391,16 +394,26 @@ struct Invite: Equatable {
             URLQueryItem(name: "s", value: secret.base64URL),
             URLQueryItem(name: "r", value: role.rawValue),
             URLQueryItem(name: "c", value: scopes.map(\.rawValue).joined(separator: ",")),
-        ]
+        ] + (remote ? [URLQueryItem(name: "m", value: "1")] : [])
         return c.url!
     }
 
-    init(familyID: String, pin: String, secret: Data, role: Role, scopes: [Scope]) {
+    init(familyID: String, pin: String, secret: Data, role: Role, scopes: [Scope], remote: Bool = false) {
         self.familyID = familyID
         self.pin = pin
         self.secret = secret
         self.role = role
         self.scopes = scopes
+        self.remote = remote
+    }
+
+    /// Finds an invitation link inside pasted text, such as a whole Messages message (proposal 1.3, Q4).
+    init?(pasted text: String) {
+        guard text.count <= 4000, let range = text.range(of: "sinew://join?") else { return nil }
+        let rest = text[range.lowerBound...]
+        let end = rest.firstIndex { $0.isWhitespace || $0 == "\"" || $0 == ">" || $0 == ")" } ?? rest.endIndex
+        guard let url = URL(string: String(rest[..<end])) else { return nil }
+        self.init(url: url)
     }
 
     init?(url: URL) {
@@ -415,7 +428,7 @@ struct Invite: Equatable {
         let parts = (value("c") ?? "").split(separator: ",").map(String.init)
         let scopes = parts.compactMap { Scope(rawValue: $0) }
         guard scopes.count == parts.count, scopes.contains(.core), !scopes.contains(.private) else { return nil }
-        self.init(familyID: f, pin: p, secret: s, role: role, scopes: scopes)
+        self.init(familyID: f, pin: p, secret: s, role: role, scopes: scopes, remote: value("m") == "1")
     }
 }
 
@@ -425,31 +438,35 @@ struct JoinRequest: Codable, Equatable {
     var agreePub: Data
     var sealedName: Data
     var mac: Data
+    /// Remote invitations only: the commitment to this phone's keys and nonce (proposal 1.3, step 1). Left out of
+    /// the JSON when absent, so in-person requests are byte for byte what they were.
+    var commit: Data?
 
     static func nameKey(_ secret: Data) -> SymmetricKey {
         HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: secret), salt: Data("sinew".utf8),
                                info: Data("join-name-v1".utf8), outputByteCount: 32)
     }
 
-    private static func macInput(_ signPub: Data, _ agreePub: Data, _ sealedName: Data) -> Data {
-        var d = Data("kin-join-v1".utf8)
+    private static func macInput(_ signPub: Data, _ agreePub: Data, _ sealedName: Data, _ commit: Data?) -> Data {
+        var d = Data(commit == nil ? "kin-join-v1".utf8 : "kin-join-v2".utf8)
         d.append(signPub)
         d.append(agreePub)
         d.append(sealedName)
+        if let commit { d.append(commit) }
         return d
     }
 
-    static func make(invite: Invite, me: DeviceIdentity, name: String) throws -> JoinRequest {
+    static func make(invite: Invite, me: DeviceIdentity, name: String, commit: Data? = nil) throws -> JoinRequest {
         guard let sealed = try AES.GCM.seal(Data(name.utf8), using: nameKey(invite.secret),
                                             authenticating: Data(invite.inviteID.utf8)).combined else { throw WireError.malformed }
-        let mac = HMAC<SHA256>.authenticationCode(for: macInput(me.signPub, me.agreePub, sealed),
+        let mac = HMAC<SHA256>.authenticationCode(for: macInput(me.signPub, me.agreePub, sealed, commit),
                                                   using: SymmetricKey(data: invite.secret))
-        return JoinRequest(signPub: me.signPub, agreePub: me.agreePub, sealedName: sealed, mac: Data(mac))
+        return JoinRequest(signPub: me.signPub, agreePub: me.agreePub, sealedName: sealed, mac: Data(mac), commit: commit)
     }
 
     /// Checks the MAC and returns the relative's name.
     func open(secret: Data) throws -> String {
-        guard HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: Self.macInput(signPub, agreePub, sealedName),
+        guard HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: Self.macInput(signPub, agreePub, sealedName, commit),
                                                      using: SymmetricKey(data: secret)) else { throw WireError.badMAC }
         let inviteID = Data(secret.sha256.prefix(16)).hex
         let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: sealedName), using: Self.nameKey(secret),

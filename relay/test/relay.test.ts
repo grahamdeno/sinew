@@ -388,3 +388,79 @@ test("the Durable Object keeps one room, so its queue covers every request (SR-0
   assert.ok(first);
   assert.equal(obj.room, first);
 });
+
+// Remote invites (proposal 1.3 draft, change 40).
+import * as sas from "./sas-ref.ts";
+
+test("remote invite: the safety-code vectors match the reference here", async () => {
+  const v = JSON.parse(readFileSync(new URL("./sas-vectors.json", import.meta.url), "utf8"));
+  const secret = unb64(v.secret);
+  assert.equal(hex((await sha256(secret)).slice(0, 16)), v.inviteID);
+  const c = await sas.commit(unb64(v.joinerSignPub), unb64(v.joinerAgreePub), unb64(v.nonceJ));
+  assert.equal(b64(c), v.commit);
+  assert.equal(b64(await sas.sasKey(secret)), v.sasKey);
+  assert.equal(b64(await sas.revealMAC(secret, v.inviteID, v.n, unb64(v.nonceJ))), v.revealMAC);
+  assert.equal(b64(await sha256(unb64(v.request))), v.requestHash);
+  assert.ok(await verifySig(unb64(v.keeperSignPub), unb64(v.keeperSig),
+    sas.keeperInput(v.familyID, v.inviteID, v.n, unb64(v.requestHash), unb64(v.keeperNonceForSig))));
+  // Signed over different request bytes: refused.
+  assert.ok(!(await verifySig(unb64(v.keeperSignPub), unb64(v.keeperSig),
+    sas.keeperInput(v.familyID, v.inviteID, v.n, await sha256(enc.encode("{}")), unb64(v.keeperNonceForSig)))));
+  assert.ok(v.codes.some((x: any) => x.code < 100_000), "one code has a leading zero");
+  for (const x of v.codes) {
+    assert.equal(await sas.code({ secret, familyID: v.familyID, inviteID: v.inviteID, n: v.n, commit: c, role: v.role, scopes: v.scopes,
+      keeperSignPub: unb64(v.keeperSignPub), joinerSignPub: unb64(v.joinerSignPub), joinerAgreePub: unb64(v.joinerAgreePub),
+      keeperNonce: unb64(x.keeperNonce), nonceJ: unb64(v.nonceJ) }), x.code);
+  }
+});
+
+test("remote invite: numbered requests, keeper nonce once, reveal once, three requests, nothing after cancel", async () => {
+  const f = await family();
+  const invite = "d".repeat(32);
+  const remote = { signPub: "AA==", agreePub: "AA==", sealedName: "AA==", mac: "AA==", commit: "AA==" };
+  const posted = await call(f.room, null, "POST", `/joins/${invite}`, remote);
+  assert.equal(posted.json().n, 1);
+  // The exact bytes come back, with their numbers.
+  const raw = (await call(f.room, f.keeper, "GET", `/joins/${invite}?raw=1`)).json();
+  assert.deepEqual(raw, [{ n: 1, body: JSON.stringify(remote) }]);
+  // Only the keeper reads requests and reveals, and writes keeper nonces.
+  assert.equal((await call(f.room, f.relative, "GET", `/joins/${invite}?raw=1`)).status, 403);
+  const kn = { keeperNonce: "AQ==", keeperSignPub: b64(f.keeper.pub), sig: "AA==" };
+  assert.equal((await call(f.room, f.relative, "PUT", `/joins/${invite}/1/keeper`, kn)).status, 403);
+  // A reveal before the keeper answers is refused.
+  const reveal = { nonceJ: "AQ==", mac: "AA==" };
+  assert.equal((await call(f.room, null, "PUT", `/joins/${invite}/1/reveal`, reveal)).status, 409);
+  assert.equal((await call(f.room, null, "GET", `/joins/${invite}/1/keeper`)).status, 404);
+  // A keeper nonce naming another key is refused.
+  assert.equal((await call(f.room, f.keeper, "PUT", `/joins/${invite}/1/keeper`, { ...kn, keeperSignPub: b64(f.relative.pub) })).status, 403);
+  assert.equal((await call(f.room, f.keeper, "PUT", `/joins/${invite}/1/keeper`, kn)).status, 200);
+  // The same value again is fine (a lost reply); a different one is refused.
+  assert.equal((await call(f.room, f.keeper, "PUT", `/joins/${invite}/1/keeper`, kn)).status, 200);
+  assert.equal((await call(f.room, f.keeper, "PUT", `/joins/${invite}/1/keeper`, { ...kn, keeperNonce: "Ag==" })).status, 409);
+  assert.deepEqual((await call(f.room, null, "GET", `/joins/${invite}/1/keeper`)).json(), kn);
+  assert.equal((await call(f.room, null, "PUT", `/joins/${invite}/1/reveal`, reveal)).status, 200);
+  assert.equal((await call(f.room, null, "PUT", `/joins/${invite}/1/reveal`, { ...reveal, nonceJ: "Ag==" })).status, 409);
+  assert.deepEqual((await call(f.room, f.keeper, "GET", `/joins/${invite}/1/reveal`)).json(), reveal);
+  // No keeper nonce for an in-person request (no commitment) or a request that doesn't exist.
+  const inPerson = "c".repeat(32);
+  await call(f.room, null, "POST", `/joins/${inPerson}`, { signPub: "AA==", agreePub: "AA==", sealedName: "AA==", mac: "AA==" });
+  assert.equal((await call(f.room, f.keeper, "PUT", `/joins/${inPerson}/1/keeper`, kn)).status, 400);
+  assert.equal((await call(f.room, f.keeper, "PUT", `/joins/${invite}/4/keeper`, kn)).status, 404);
+  // Three requests on a remote invite, then no more.
+  assert.equal((await call(f.room, null, "POST", `/joins/${invite}`, remote)).json().n, 2);
+  assert.equal((await call(f.room, null, "POST", `/joins/${invite}`, remote)).json().n, 3);
+  assert.equal((await call(f.room, null, "POST", `/joins/${invite}`, remote)).status, 429);
+  // After the keeper cancels, nothing is served or accepted.
+  assert.equal((await call(f.room, f.keeper, "DELETE", `/joins/${invite}`)).status, 200);
+  assert.equal((await call(f.room, null, "GET", `/joins/${invite}/1/keeper`)).status, 410);
+  assert.equal((await call(f.room, null, "PUT", `/joins/${invite}/2/reveal`, reveal)).status, 410);
+  assert.equal([...f.meta.map.keys()].filter((k) => k.includes(`/${invite}/`) && !k.includes("invite/")).length, 0);
+});
+
+test("remote invite: the app's test copy of the safety-code vectors matches the file", () => {
+  const file = JSON.parse(readFileSync(new URL("./sas-vectors.json", import.meta.url), "utf8"));
+  const swift = readFileSync(new URL("../../App/SinewTests/RemoteInviteTests.swift", import.meta.url), "utf8");
+  const copy = /static let sasVectors = #"""\n([\s\S]*?)\n"""#/.exec(swift);
+  assert.ok(copy, "RemoteInviteTests.swift holds a copy");
+  assert.deepEqual(JSON.parse(copy![1]), file);
+});

@@ -1,0 +1,32 @@
+{
+  "secret": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+  "inviteID": "4bb06f8e4e3a7715d201d573d0aa4237",
+  "familyID": "0123456789abcdef0123456789abcdef",
+  "n": 1,
+  "role": "contributor",
+  "scopes": [
+    "ln-0123456789abcdef",
+    "core"
+  ],
+  "keeperSignPub": "BBr9NVYE9Xg54MpcHvD1eiTDTRFS6HhzcrO40KkV07DTXVDy1JflfZ8GL51Wb/+5rumxSc5SKYZpgmSa+Kalyzw=",
+  "joinerSignPub": "BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0A=",
+  "joinerAgreePub": "BMfGxcTDwsHAv769vLu6ubi3trW0s7KxsK+urayrqqmop6alpKOioaCfnp2cm5qZmJeWlZSTkpGQj46NjIuKiYg=",
+  "nonceJ": "ERERERERERERERERERERERERERERERERERERERERERE=",
+  "request": "eyJhZ3JlZVB1YiI6IngiLCJjb21taXQiOiJ5IiwibWFjIjoieiIsInNlYWxlZE5hbWUiOiJ3Iiwic2lnblB1YiI6InYifQ==",
+  "requestHash": "6MjM7NLT18VmwR3EwpnKZmvb/jko1OqY5qvPKe4sv/o=",
+  "commit": "EUXZ3+jq9Cuq4wxeHblzfMKz5Y8N54a+SbkXjlCkSq0=",
+  "sasKey": "fKbS0in/FBt3VwTnI1epOIMZ28jiVWfhz4jGgXbp8mM=",
+  "revealMAC": "TVxtdwm3Y1aSwG9128+boMM9hsXI35x2s8w17NGF6Xc=",
+  "keeperNonceForSig": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=",
+  "keeperSig": "T58sy1hPikkDDaTKpM+CsXJ+tUy/uIlDN4wosJYz7vfYmwCQlV9V0ACjT+ZVksSTsLI8Ls2CtGd5Pv00G1ZnJQ==",
+  "codes": [
+    {
+      "keeperNonce": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=",
+      "code": 363296
+    },
+    {
+      "keeperNonce": "IyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyM=",
+      "code": 41726
+    }
+  ]
+}
