@@ -97,11 +97,6 @@ struct FamilyInterviewView: View {
                                 .accessibilityLabel("Birth year")
                         }
                         Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
-                        if step == .rootParents, index < parentSides.count {
-                            Picker("Family line", selection: $parentSides[index]) {
-                                ForEach(app.lines) { Text($0.name).tag($0.id) }
-                            }
-                        }
                     }
                     .padding(.vertical, 4)
                 }
@@ -191,7 +186,7 @@ struct FamilyInterviewView: View {
     private func hint(_ step: Step, anchor a: PersonData) -> String {
         switch step {
         case .partner: return "Your current partner. Add former or late partners from the tree, where you can mark them as former."
-        case .rootParents: return "Choose which side each one's family belongs to. You can change it later."
+        case .rootParents: return "Each parent's family gets its own line, named after them. You can rename lines in Settings."
         case .rootSiblings: return "They're linked to your parents automatically. Add half-siblings later from their profile."
         case .rootChildren:
             let current = graph.currentPartners(of: a.id).compactMap { id in people.first { $0.id == id }?.givenName }
@@ -296,12 +291,28 @@ struct FamilyInterviewView: View {
             // The working copy changes only after the records are saved, so a retry asks the same question.
             guard await app.commitAll(payloads) else { return }
             absorb(payloads)
+            if step == .rootParents { await nameLinesAfterParents() }
             addedCount += payloads.filter { if case .person = $0 { return true } else { return false } }.count
         }
         // Steps are recomputed from the updated working copy; move past the one just answered.
         let order = { (x: Step) in allSteps.firstIndex(of: x) ?? 0 }
         stepIndex = steps.firstIndex { order($0) > order(step) } ?? steps.count
         resetEntries()
+    }
+
+    /// Names each parent's family line after that parent ("Linda's family") instead of "Mom's side" or "Dad's side",
+    /// which don't fit every family. Only a line that still has its starting name, and holds just one named parent,
+    /// is renamed; the keeper can rename any line in Settings.
+    private func nameLinesAfterParents() async {
+        let startingNames = Set(FamilyBuilder.startingLines.map(\.name))
+        let named = entries.enumerated().filter { !$0.element.person.isEmpty && $0.offset < parentSides.count }
+        for (i, e) in named {
+            let side = parentSides[i]
+            guard named.filter({ parentSides[$0.offset] == side }).count == 1,
+                  var line = app.lines.first(where: { $0.id == side }), startingNames.contains(line.name) else { continue }
+            line.name = "\(e.person.givenName.trimmingCharacters(in: .whitespacesAndNewlines))'s family"
+            _ = await app.commit(.line(line.cleaned))
+        }
     }
 
     private func absorb(_ payloads: [RecordPayload]) {
