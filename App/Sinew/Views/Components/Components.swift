@@ -109,10 +109,10 @@ struct QRCodeView: View {
         }
     }
 
-    static func make(_ text: String) -> UIImage? {
+    static func make(_ text: String, correction: String = "M") -> UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
-        filter.correctionLevel = "M"
+        filter.correctionLevel = correction
         guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
               let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
         return UIImage(cgImage: cg)
