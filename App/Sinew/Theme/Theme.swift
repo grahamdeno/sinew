@@ -76,10 +76,27 @@ extension View {
     func screenBackground() -> some View {
         self.background(Palette.heirloomLinen.ignoresSafeArea())
     }
+
+    /// The screen's one primary action, pinned at the bottom where the thumb is (in place of a top-right Save).
+    func bottomAction(_ title: String, systemImage: String? = nil, disabled: Bool = false,
+                      action: @escaping () -> Void) -> some View {
+        self.safeAreaInset(edge: .bottom, spacing: 0) {
+            Button(action: action) {
+                if let systemImage { Label(title, systemImage: systemImage) } else { Text(title) }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(disabled)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+            .background(.bar)
+        }
+    }
 }
 
 /// The primary action button: Mulberry with white text (8.6:1).
 struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
@@ -87,11 +104,13 @@ struct PrimaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 52)
             .background(Palette.mulberry.opacity(configuration.isPressed ? 0.8 : 1),
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.45)
     }
 }
 
 /// Approve-type actions: Antique Gold with Night Plum text (7.4:1).
 struct GoldButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
@@ -99,6 +118,7 @@ struct GoldButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(Palette.antiqueGold.opacity(configuration.isPressed ? 0.8 : 1),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.5)
     }
 }
 

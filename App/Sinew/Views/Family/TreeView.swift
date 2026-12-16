@@ -5,6 +5,7 @@ import SwiftUI
 /// searchable list ("Everyone"), filterable by family line.
 struct TreeView: View {
     @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var sync: SyncEngine
     @Query private var people: [Person]
     @Query private var relationships: [Relationship]
     @Query(sort: \PhotoItem.createdAt) private var photos: [PhotoItem]
@@ -55,9 +56,9 @@ struct TreeView: View {
                 if app.canEdit {
                     Menu {
                         if app.isKeeper {
-                            Button("Answer a few questions", systemImage: "questionmark.bubble") { app.showInterview = true }
+                            Button("Build my tree with questions", systemImage: "questionmark.bubble") { app.showInterview = true }
                         }
-                        Button("Someone not connected yet", systemImage: "person.badge.plus") { adding = true }
+                        Button("Add someone on their own", systemImage: "person.badge.plus") { adding = true }
                     } label: { Label("Add", systemImage: "plus") }
                 }
                 if app.isKeeper {
@@ -69,9 +70,14 @@ struct TreeView: View {
         .navigationDestination(for: UUID.self) { PersonView(personID: $0) }
         .navigationDestination(item: $openID) { PersonView(personID: $0) }
         .sheet(isPresented: $inviting) {
-            NavigationStack {
-                MembersView()
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inviting = false } } }
+            // Invite means invite: once sharing is set up and the recovery code is saved, go straight to the invitation.
+            if SyncEngine.isAvailable, app.link != nil, app.recoveryCodeSaved, !sync.needsReclaim() {
+                NavigationStack { InviteView() }
+            } else {
+                NavigationStack {
+                    MembersView()
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inviting = false } } }
+                }
             }
         }
         .sheet(isPresented: $showEveryone) {

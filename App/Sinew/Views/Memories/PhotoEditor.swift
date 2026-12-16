@@ -9,6 +9,8 @@ struct PhotoEditor: View {
     @State private var index = 0
     @State private var note = ""
     @State private var confirmDelete = false
+    @State private var confirmDiscard = false
+    @State private var saving = false
     let isNew: Bool
 
     init(queue: [PhotoData], isNew: Bool) {
@@ -48,22 +50,50 @@ struct PhotoEditor: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
-                    if isNew { for p in queue[index...] { AttachmentStore.shared.remove(p.attachmentID) } }
-                    dismiss()
+                    if isNew && queue.count - index > 1 { confirmDiscard = true } else { discardRemaining(); dismiss() }
                 }
             }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(index + 1 < queue.count ? "Next" : (app.role == .contributor ? "Suggest" : "Add to archive")) {
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 8) {
+                Button(index + 1 < queue.count ? "Next photo" : (app.role == .contributor ? "Suggest" : (isNew ? "Add to archive" : "Save"))) {
                     Task { await saveCurrent() }
                 }
-                .disabled(!app.canEdit)
+                .buttonStyle(PrimaryButtonStyle())
+                if isNew && queue.count - index > 1 {
+                    Button("Add all \(queue.count - index) now, details later") { Task { await saveRest() } }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
             }
+            .disabled(!app.canEdit || saving)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(.bar)
+        }
+        .confirmationDialog("Discard \(queue.count - index) photos not added yet?", isPresented: $confirmDiscard,
+                            titleVisibility: .visible) {
+            Button("Discard photos", role: .destructive) { discardRemaining(); dismiss() }
+            Button("Add them without details") { Task { await saveRest() } }
         }
         .confirmationDialog("Delete this photo?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .photo, recordID: queue[index].id.uuidString), note: note) { dismiss() } }
             }
         }
+    }
+
+    private func discardRemaining() {
+        if isNew { for p in queue[index...] { AttachmentStore.shared.remove(p.attachmentID) } }
+    }
+
+    /// Adds this photo and every one after it as they are; details can be added later from the archive.
+    private func saveRest() async {
+        saving = true
+        defer { saving = false }
+        while queue.indices.contains(index) {
+            guard await app.commit(.photo(queue[index]), note: note) else { return }
+            if index + 1 < queue.count { index += 1 } else { break }
+        }
+        dismiss()
     }
 
     private func saveCurrent() async {

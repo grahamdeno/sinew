@@ -51,7 +51,6 @@ extension VaultKeys: Hashable, Identifiable {
 struct RecoveryCodeView: View {
     let code: String
     let onDone: () -> Void
-    @State private var confirmed = false
 
     var body: some View {
         ScrollView {
@@ -69,8 +68,8 @@ struct RecoveryCodeView: View {
                     Label("Print or save a copy", systemImage: "printer").frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                Toggle("I've saved it somewhere safe", isOn: $confirmed).tint(Palette.mulberry)
-                Button("Finish", action: onDone).buttonStyle(PrimaryButtonStyle()).disabled(!confirmed)
+                // One deliberate decision, in words, instead of a switch plus a Finish button.
+                Button("I've saved it somewhere safe", action: onDone).buttonStyle(PrimaryButtonStyle())
             }
             .padding(24)
         }

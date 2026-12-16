@@ -34,6 +34,16 @@ ScreenTitle, cardStyle, screenBackground. Views/Components: SideTag, AudienceLab
 InitialBadge, EmptyStateView, BannerView. Views/Family/FamilyCanvas: the drawn tree (PersonBox with portrait and
 line color bar, EmptyBox dashed "add" box, connector lines, pinch and zoom buttons).
 
+## Interaction rules (16 December 2026)
+
+- **One primary action per screen, at the bottom** (`View.bottomAction` in Theme.swift), never top right. Cancel stays
+  top left.
+- **The thing you tap is the thing that acts:** tapping the person in the middle of the tree opens their page; every
+  long-press or swipe action also has a visible button and a VoiceOver action.
+- **Confirm only what can't be undone**; never confirm a save. Questions that change a save (consent for a living
+  relative's health) sit above the button, not in a pop-up after it.
+- **Light appearance only** until a Night Plum dark theme is designed.
+
 ## Screens (build 1)
 
 Welcome, Family tree, Person, Record a story, Photo archive, Vault, Family health, Invite a relative, Inbox, Pass it

@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftData
 import SwiftUI
 
@@ -17,8 +18,11 @@ struct PersonView: View {
     @State private var section: Part = .stories
     @State private var addingRelative: AddRelation?
     @StateObject private var player = AudioPlayer()
+    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var importedPhotos: [PhotoData] = []
+    @State private var openPhoto: PhotoItem?
 
-    enum Part: String, CaseIterable { case stories = "Stories", photos = "Photos", documents = "Docs", health = "Health" }
+    enum Part: String, CaseIterable { case stories = "Stories", photos = "Photos", documents = "Papers", health = "Health" }
 
     private var person: Person? { people.first { $0.id == personID } }
     private var myStories: [Story] { stories.filter { $0.personIDs.contains(personID) } }
@@ -39,7 +43,7 @@ struct PersonView: View {
                     Picker("Section", selection: $section) {
                         Text("Stories \(myStories.count)").tag(Part.stories)
                         Text("Photos \(myPhotos.count)").tag(Part.photos)
-                        Text("Docs \(myDocs.count)").tag(Part.documents)
+                        Text("Papers \(myDocs.count)").tag(Part.documents)
                         Text("Health").tag(Part.health)
                     }
                     .pickerStyle(.segmented)
@@ -53,19 +57,39 @@ struct PersonView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if app.canEdit {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            Button("Edit details", systemImage: "pencil") { editing = true }
-                            Button("Add a story", systemImage: "text.bubble") { addingStory = true }
-                            Button("Add a health entry", systemImage: "heart.text.square") { addingCondition = true }
-                        } label: { Label("Edit", systemImage: "ellipsis.circle") }
-                    }
+                    ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true } }
                 }
             }
             .sheet(isPresented: $editing) { NavigationStack { PersonEditor(original: person.data) } }
             .sheet(item: $addingRelative) { r in NavigationStack { QuickAddSheet(anchor: person.data, relation: r) } }
             .sheet(isPresented: $addingStory) { NavigationStack { StoryEditor(about: [personID]) } }
             .sheet(isPresented: $addingCondition) { NavigationStack { ConditionEditor(original: nil, personID: personID) } }
+            .sheet(item: $openPhoto) { p in NavigationStack { PhotoEditor(queue: [p.data], isNew: false) } }
+            .sheet(isPresented: Binding(get: { !importedPhotos.isEmpty }, set: { if !$0 { importedPhotos = [] } })) {
+                NavigationStack { PhotoEditor(queue: importedPhotos, isNew: true) }
+            }
+            .onChange(of: pickerItems) { _, items in
+                guard !items.isEmpty else { return }
+                Task {
+                    var drafts: [PhotoData] = []
+                    for item in items {
+                        guard let data = try? await item.loadTransferable(type: Data.self),
+                              let id = try? AttachmentStore.shared.save(MemoriesView.normalized(data)) else { continue }
+                        // Photos added from a profile are already tagged with that person.
+                        drafts.append(PhotoData(attachmentID: id, personIDs: [personID]))
+                    }
+                    pickerItems = []
+                    importedPhotos = drafts
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if app.canEdit {
+                    Button { addingStory = true } label: { Label("Record a story about \(person.givenName)", systemImage: "mic.fill") }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .background(.bar)
+                }
+            }
             .onDisappear { player.stop() }
         } else {
             EmptyStateView(symbol: "person.crop.circle.badge.questionmark", title: "Not found", message: "This person was removed.")
@@ -81,30 +105,12 @@ struct PersonView: View {
                     .font(.subheadline).foregroundStyle(Palette.muted)
                 HStack {
                     SideTag(side: p.side)
-                    if !p.birthName.isEmpty { Tag(text: "Née \(p.birthName)") }
+                    if !p.birthName.isEmpty { Tag(text: "Born \(p.birthName)") }
                     if p.isPrivate { Tag(text: "Only you", kind: .plum) }
                 }
                 if !p.sourceName.isEmpty { Text("Added by \(p.sourceName)").font(.caption).foregroundStyle(Palette.muted) }
-                relations(p)
             }
         }
-    }
-
-    @ViewBuilder private func relations(_ p: Person) -> some View {
-        let graph = FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data))
-        let names: ([UUID]) -> String = { ids in ids.compactMap { id in people.first { $0.id == id }?.givenName }.joined(separator: ", ") }
-        let parents = names(graph.parents(of: p.id)), children = names(graph.children(of: p.id))
-        let partners = names(graph.currentPartners(of: p.id))
-        let former = names(graph.partners(of: p.id).filter { graph.partnershipEnded(p.id, $0) })
-        let siblings = names(graph.siblings(of: p.id))
-        VStack(alignment: .leading, spacing: 2) {
-            if !parents.isEmpty { Text("Parents: \(parents)") }
-            if !partners.isEmpty { Text("Partner: \(partners)") }
-            if !former.isEmpty { Text("Former partner: \(former)") }
-            if !siblings.isEmpty { Text("Siblings: \(siblings)") }
-            if !children.isEmpty { Text("Children: \(children)") }
-        }
-        .font(.caption).foregroundStyle(Palette.muted)
     }
 
     @ViewBuilder private var content: some View {
@@ -113,17 +119,31 @@ struct PersonView: View {
             if myStories.isEmpty { EmptyStateView(symbol: "text.bubble", title: "No stories yet", message: "Record a voice memory or write one down.") }
             ForEach(myStories) { s in StoryRow(story: s, player: player) }
         case .photos:
-            if myPhotos.isEmpty { EmptyStateView(symbol: "photo.on.rectangle", title: "No photos yet", message: "Add photos from the Memories tab.") }
+            if app.canEdit {
+                PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+                    Label("Add photos of \(person?.givenName ?? "them")", systemImage: "photo.badge.plus")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+            if myPhotos.isEmpty { EmptyStateView(symbol: "photo.on.rectangle", title: "No photos yet", message: "Photos you add here are tagged with them.") }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
                 ForEach(myPhotos) { p in
-                    SealedImage(attachmentID: p.attachmentID).frame(height: 100).clipShape(RoundedRectangle(cornerRadius: 10))
-                        .accessibilityLabel(p.caption.isEmpty ? "Photo" : p.caption)
+                    Button { openPhoto = p } label: {
+                        SealedImage(attachmentID: p.attachmentID).frame(height: 100).clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(p.caption.isEmpty ? "Photo" : p.caption)
                 }
             }
         case .documents:
-            if myDocs.isEmpty { EmptyStateView(symbol: "doc", title: "No documents yet", message: "Scan certificates and records in the Vault.") }
+            if myDocs.isEmpty { EmptyStateView(symbol: "doc", title: "No documents yet", message: "Papers scanned in the Vault and tagged with them show here.") }
             ForEach(myDocs) { d in DocumentRow(document: d) }
         case .health:
+            if app.canEdit {
+                Button("Add a health entry", systemImage: "plus") { addingCondition = true }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
             if myConditions.isEmpty { EmptyStateView(symbol: "heart.text.square", title: "No health entries", message: "Add what you know, even if it's uncertain.") }
             ForEach(myConditions) { c in ConditionRow(condition: c) }
         }

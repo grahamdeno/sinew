@@ -67,6 +67,7 @@ struct JoinFamilyView: View {
 struct JoinWaitingView: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var sync: SyncEngine
+    @State private var confirmCancel = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -80,10 +81,15 @@ struct JoinWaitingView: View {
             }
             if let e = sync.lastError { Text(e).foregroundStyle(Palette.error).multilineTextAlignment(.center) }
             Button("Check now") { Task { await app.refreshSharing() } }.buttonStyle(SecondaryButtonStyle()).padding(.horizontal, 60)
-            Button("Cancel and start over", role: .destructive) { app.eraseAll() }.font(.subheadline)
+            Button("Cancel request", role: .destructive) { confirmCancel = true }.font(.subheadline)
+                .frame(minHeight: 44)
             Spacer()
         }
         .padding(24)
+        .confirmationDialog("Cancel your request to join?", isPresented: $confirmCancel, titleVisibility: .visible) {
+            Button("Cancel request", role: .destructive) { app.eraseAll() }
+            Button("Keep waiting", role: .cancel) {}
+        } message: { Text("You can ask the keeper for a new code later.") }
         .task {
             while !Task.isCancelled && app.isWaitingToJoin {
                 await app.refreshSharing()
@@ -111,10 +117,13 @@ struct RestoreView: View {
                 }
             }
             Section {
-                TextField("52 letters and numbers", text: $code, axis: .vertical)
+                TextField("Type or paste your recovery code", text: $code, axis: .vertical)
                     .font(.system(.body, design: .monospaced))
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
-            } header: { Text("Recovery code") }
+                // The system paste button: no permission prompt, and one tap.
+                PasteButton(payloadType: String.self) { strings in if let s = strings.first { code = s } }
+                    .labelStyle(.titleAndIcon)
+            } header: { Text("Recovery code") } footer: { Text("It's on the recovery sheet you printed or saved. Spaces and letter case don't matter.") }
             if let error { Text(error).foregroundStyle(Palette.error) }
         }
         .scrollContentBackground(.hidden)

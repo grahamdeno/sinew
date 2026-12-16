@@ -15,6 +15,7 @@ enum BannerWindow {
         let host = UIHostingController(rootView: BannerLayer().environmentObject(app).environmentObject(app.lock))
         host.view.backgroundColor = .clear
         w.rootViewController = host
+        w.overrideUserInterfaceStyle = .light
         w.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
         w.isUserInteractionEnabled = false // never takes a touch
         w.isHidden = false

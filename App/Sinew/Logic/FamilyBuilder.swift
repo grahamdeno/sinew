@@ -146,6 +146,12 @@ struct FamilyBuilder {
         return Placement(side: .sideA, isPrivate: true)
     }
 
+    /// Where the interview puts the parents still to add: both placements when neither is recorded, otherwise the line
+    /// the recorded parent is not on (never the same line by default when another is free).
+    func interviewParentPlacements() -> [Placement] {
+        rootParentSides().isEmpty ? rootParentPlacements() : [nextSideForRootParent()]
+    }
+
     /// Where the keeper's two parents go when neither is recorded yet: the first two lines not holding a partner's
     /// family; keeper-only when no line is free.
     func rootParentPlacements() -> [Placement] {

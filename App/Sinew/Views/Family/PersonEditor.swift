@@ -75,11 +75,9 @@ struct PersonEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(app.role == .contributor ? "Suggest" : "Save") { Task { await save() } }
-                    .disabled(draft.givenName.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
         }
+        .bottomAction(app.role == .contributor ? "Suggest" : "Save",
+                      disabled: draft.givenName.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } }
         .confirmationDialog("Remove this person?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await remove() } }
         } message: { Text("Their connections and health entries are removed too.") }

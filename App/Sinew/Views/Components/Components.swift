@@ -227,10 +227,10 @@ struct AccountButton: ViewModifier {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { open = true } label: {
-                        Image(systemName: "person.crop.circle").font(.title3)
+                        Image(systemName: "gearshape").font(.title3)
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Settings, sharing and Pass it down")
+                    .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $open) {

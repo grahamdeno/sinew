@@ -47,7 +47,7 @@ struct RelationshipsSection: View {
             }
             if app.canEdit {
                 Button { linking = true } label: {
-                    Label("Link to someone already in the tree", systemImage: "link.badge.plus")
+                    Label("Link to someone in the tree", systemImage: "link.badge.plus")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }
@@ -139,23 +139,43 @@ struct LinkExistingSheet: View {
     @State private var otherID: UUID?
     @State private var qualifier: RelationshipQualifier = .biological
     @State private var ended = false
+    @State private var search = ""
+
+    private var candidates: [Person] {
+        let others = people.filter { $0.id != person.id }
+        let q = search.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty ? others : others.filter { $0.fullName.localizedCaseInsensitiveContains(q) }
+    }
 
     var body: some View {
         Form {
+            // Reads as one sentence: "Add Dorothy's [parent] … who is [Linda]".
             Section {
-                Picker("\(person.givenName)'s", selection: $relation) {
-                    ForEach(AddRelation.allCases) { Text($0.label.lowercased()).tag($0) }
+                Picker("Relation", selection: $relation) {
+                    ForEach(AddRelation.allCases) { Text($0.label).tag($0) }
                 }
-                Picker("is", selection: $otherID) {
-                    Text("Choose someone").tag(UUID?.none)
-                    ForEach(people.filter { $0.id != person.id }) { Text($0.fullName).tag(UUID?.some($0.id)) }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+            } header: { Text("\(person.givenName)'s …") }
+            Section {
+                TextField("Search names", text: $search).textInputAutocapitalization(.words)
+                ForEach(candidates) { p in
+                    Button { otherID = p.id } label: {
+                        HStack {
+                            Text(p.fullName).foregroundStyle(Palette.ink)
+                            Spacer()
+                            if otherID == p.id { Image(systemName: "checkmark").foregroundStyle(Palette.mulberry) }
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityAddTraits(otherID == p.id ? .isSelected : [])
                 }
-            } header: { Text("Link \(person.givenName) to someone already in the tree") }
+            } header: { Text("is") }
             Section {
                 if relation == .partner {
                     Toggle("Former or late partner", isOn: $ended).tint(Palette.mulberry)
                 } else if relation != .sibling {
-                    Picker("Kind", selection: $qualifier) { ForEach(RelationshipQualifier.allCases) { Text($0.label).tag($0) } }
+                    Picker("How they're related", selection: $qualifier) { ForEach(RelationshipQualifier.allCases) { Text($0.label).tag($0) } }
                 } else {
                     Text("Brothers and sisters are linked through their parents, so \(person.givenName) gets the same parents.")
                         .font(.footnote).foregroundStyle(Palette.muted)
@@ -164,14 +184,17 @@ struct LinkExistingSheet: View {
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
-        .navigationTitle("Link")
+        .navigationTitle("Link to someone in the tree")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Link") { Task { await link() } }.disabled(otherID == nil)
-            }
         }
+        .bottomAction(linkTitle, disabled: otherID == nil) { Task { await link() } }
+    }
+
+    private var linkTitle: String {
+        guard let id = otherID, let other = people.first(where: { $0.id == id }) else { return "Choose someone" }
+        return "Link \(other.givenName) as \(person.givenName)'s \(relation.label.lowercased())"
     }
 
     private func link() async {
