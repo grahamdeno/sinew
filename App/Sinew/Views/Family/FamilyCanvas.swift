@@ -115,8 +115,8 @@ struct FamilyCanvas: View {
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
                     .scaleEffect(scale, anchor: .topLeading)
                     .frame(width: natural.width * scale, height: natural.height * scale, alignment: .topLeading)
-                    // A tree smaller than the screen sits in the middle.
-                    .frame(minWidth: viewport.width, minHeight: viewport.height, alignment: .top)
+                    // A tree smaller than the screen sits in the middle, across and down.
+                    .frame(minWidth: viewport.width, minHeight: viewport.height, alignment: .center)
             }
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGSize.self) { $0.containerSize } action: { _, size in viewport = size }
@@ -135,6 +135,8 @@ struct FamilyCanvas: View {
             .onChange(of: people.map(\.id)) { _, ids in
                 fresh = Set(ids).subtracting(seen)
                 seen.formUnion(ids)
+                // The layout grows around the new person: settle once on the person in the middle, after it is placed.
+                if !fresh.isEmpty { pendingCentre = true }
                 // Spring once: clear before the tree next rebuilds, so nobody springs in again.
                 if !fresh.isEmpty { Task { try? await Task.sleep(for: .seconds(0.8)); fresh = [] } }
             }
@@ -297,9 +299,14 @@ struct FamilyCanvas: View {
         // The person actually in the middle (the start person when the chosen one no longer exists).
         guard let r = rects["centre:\(focus?.id ?? rootID)"], viewport != .zero else { return }
         pendingCentre = false
-        // When the scaled tree is narrower than the screen it is centred, so offset by that margin.
+        // When the scaled tree is smaller than the screen it is centred, so offset by those margins.
         let marginX = max((viewport.width - natural.width * scale) / 2, 0)
-        let x = max(r.midX * scale + marginX - viewport.width / 2, 0), y = max(r.midY * scale - viewport.height / 2, 0)
+        // Never ask for a spot past the end of the content; the scroll view would bounce back (the "pull-back").
+        let maxX = max(natural.width * scale + 2 * marginX - viewport.width, 0)
+        let marginY = max((viewport.height - natural.height * scale) / 2, 0)
+        let maxY = max(natural.height * scale + 2 * marginY - viewport.height, 0)
+        let x = min(max(r.midX * scale + marginX - viewport.width / 2, 0), maxX)
+        let y = min(max(r.midY * scale + marginY - viewport.height / 2, 0), maxY)
         if animated && !reduceMotion { withAnimation { position.scrollTo(point: CGPoint(x: x, y: y)) } }
         else { position.scrollTo(point: CGPoint(x: x, y: y)) }
     }
