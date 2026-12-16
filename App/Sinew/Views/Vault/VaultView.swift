@@ -193,7 +193,7 @@ struct DocumentRow: View {
                 Image(systemName: document.category.symbol).font(.title3).foregroundStyle(Palette.mulberryInk)
                     .frame(width: 40, height: 40).background(Palette.plumTint, in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(document.title.isEmpty ? "\(document.category.label) document" : document.title).font(.headline).foregroundStyle(Palette.ink)
+                    Text(document.title.isEmpty ? "\(document.category.label) document\(document.yearLabel.isEmpty ? "" : ", \(document.yearLabel)")" : document.title).font(.headline).foregroundStyle(Palette.ink)
                     Text([document.category.label, document.yearLabel].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(Palette.muted)
                 }

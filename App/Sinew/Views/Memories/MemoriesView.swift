@@ -112,6 +112,21 @@ struct StoryRow: View {
     @ObservedObject var player: AudioPlayer
     @State private var editing = false
 
+    /// A typed title wins. Otherwise a name built from what is known, so no two rows read "Untitled story".
+    private var displayTitle: String {
+        if !story.title.isEmpty { return story.title }
+        let when = story.periodLabel.isEmpty ? story.createdAt.formatted(.dateTime.day().month(.abbreviated)) : story.periodLabel
+        let about = story.personIDs.compactMap { app.store.person($0)?.givenName }.filter { !$0.isEmpty }
+        let teller = story.author.trimmingCharacters(in: .whitespaces)
+        switch (about.isEmpty, teller.isEmpty) {
+        case (false, false) where !(about.count == 1 && about[0] == teller.split(separator: " ").first.map(String.init)):
+            return "About \(about.joined(separator: " and ")), told by \(teller)"
+        case (false, _): return "About \(about.joined(separator: " and ")), \(when)"
+        case (true, false): return "Told by \(teller), \(when)"
+        case (true, true): return "\(story.kind == .voice ? "Voice story" : "Story"), \(when)"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -120,7 +135,7 @@ struct StoryRow: View {
                 Spacer()
                 if !story.periodLabel.isEmpty { Text(story.periodLabel).font(.caption).foregroundStyle(Palette.muted) }
             }
-            Text(story.title.isEmpty ? "Untitled story" : story.title).font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
+            Text(displayTitle).font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
             HStack(spacing: 4) {
                 if !story.author.isEmpty { Text((story.kind == .voice ? "Told by " : "Written by ") + story.author) }
                 if story.kind == .voice { Text("· \(Int(story.durationSeconds / 60)) min \(Int(story.durationSeconds) % 60) s") }
