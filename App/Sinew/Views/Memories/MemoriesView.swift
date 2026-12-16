@@ -25,6 +25,7 @@ struct MemoriesView: View {
                     Text("Photos").tag(Part.photos)
                 }
                 .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: part)
                 if part == .stories {
                     if stories.isEmpty {
                         EmptyStateView(symbol: "mic", title: "Every family has stories", message: "Tap Record a story below. A grandparent telling one is a fine place to start.")
@@ -111,6 +112,15 @@ struct StoryRow: View {
     @ObservedObject var player: AudioPlayer
     @State private var editing = false
 
+    /// A typed title wins. Otherwise a name built from what is known, so no two rows read "Untitled story".
+    private var displayTitle: String {
+        if !story.title.isEmpty { return story.title }
+        // The teller and period already show in the row, so the name says who it's about, or when it was added.
+        let about = story.personIDs.prefix(3).compactMap { app.store.person($0)?.givenName }.filter { !$0.isEmpty }
+        if !about.isEmpty { return "About \(about.joined(separator: " and "))" }
+        return "\(story.kind == .voice ? "Voice story" : "Story") from \(story.createdAt.formatted(.dateTime.day().month(.abbreviated)))"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -119,7 +129,7 @@ struct StoryRow: View {
                 Spacer()
                 if !story.periodLabel.isEmpty { Text(story.periodLabel).font(.caption).foregroundStyle(Palette.muted) }
             }
-            Text(story.title.isEmpty ? "Untitled story" : story.title).font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
+            Text(displayTitle).font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
             HStack(spacing: 4) {
                 if !story.author.isEmpty { Text((story.kind == .voice ? "Told by " : "Written by ") + story.author) }
                 if story.kind == .voice { Text("· \(Int(story.durationSeconds / 60)) min \(Int(story.durationSeconds) % 60) s") }

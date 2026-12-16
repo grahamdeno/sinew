@@ -14,7 +14,11 @@ struct MembersView: View {
     @State private var inviteAfterCode = false
 
     /// The keeper's sharing ID, so the family server can be set to accept only this iPhone during testing (SR-08).
-    private var sharingIDSection: some View {
+    @ViewBuilder private var sharingIDSection: some View {
+        if BuildInfo.isTestBuild { sharingIDContent }
+    }
+
+    private var sharingIDContent: some View {
         Section {
             Text(app.identity.signPub.sha256.hex).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
         } header: { Text("This iPhone's sharing ID") } footer: {
@@ -25,7 +29,7 @@ struct MembersView: View {
     var body: some View {
         Form {
             if !SyncEngine.isAvailable {
-                Section { Text("Family sharing isn't switched on in this test build yet. Everything stays on this iPhone.") }
+                Section { Text("Everything stays on this iPhone.") }
                 sharingIDSection
             } else if app.link == nil {
                 Section {
@@ -158,6 +162,7 @@ struct MembersView: View {
         } message: {
             Text("Your old iPhone will stop sharing with the family. Use this only if you no longer use it.")
         }
+        .sensoryFeedback(.warning, trigger: deleting) { _, shown in shown }
         .confirmationDialog("Delete the family from the server?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete from the server", role: .destructive) { Task { await sync.deleteFromServer() } }
         } message: {
@@ -230,13 +235,14 @@ struct InviteView: View {
                         Text("Can contribute").tag(Role.contributor)
                     }
                     .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: role)
                 } footer: {
                     if role == .contributor { Text("Anything they add waits in your Inbox until you approve it.") }
                 }
             } else if let invite {
                 Section {
                     QRCodeView(text: invite.url.absoluteString)
-                        .frame(maxWidth: 260, maxHeight: 260).frame(maxWidth: .infinity).padding(.vertical)
+                        .frame(minWidth: 220, maxWidth: 300, minHeight: 220, maxHeight: 300).frame(maxWidth: .infinity).padding(.vertical)
                     Text("They open Sinew on their iPhone, tap I have an invitation, and scan this code. It works once and expires in 24 hours.")
                         .font(.subheadline).foregroundStyle(Palette.muted)
                     Label("Key shared in person", systemImage: "person.2.wave.2").foregroundStyle(Palette.sageInk)

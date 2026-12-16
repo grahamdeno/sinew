@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -31,7 +32,7 @@ struct JoinFamilyView: View {
                 }
             }
             if !SyncEngine.isAvailable {
-                Text("Family sharing isn't switched on in this test build yet.").foregroundStyle(Palette.muted)
+                Text("Joining a family isn't available in this version. Everything stays on this iPhone.").foregroundStyle(Palette.muted)
             }
             if let error = error ?? sync.lastError { Text(error).foregroundStyle(Palette.error) }
         }
@@ -108,6 +109,10 @@ struct RestoreView: View {
     @State private var code = ""
     @State private var error: String?
     @State private var working = false
+    @State private var scanning = false
+    /// The code as it came from a scan; once edited, the label goes back to "Scan".
+    @State private var scannedCode: String?
+    private var scanned: Bool { scannedCode != nil && scannedCode == code }
 
     var body: some View {
         Form {
@@ -117,7 +122,16 @@ struct RestoreView: View {
                 }
             }
             Section {
-                TextField("Type or paste your recovery code", text: $code, axis: .vertical)
+                Button {
+                    // With the camera refused, say how to allow it rather than showing a black screen.
+                    if AVCaptureDevice.authorizationStatus(for: .video) == .denied || AVCaptureDevice.authorizationStatus(for: .video) == .restricted {
+                        error = "Sinew can't use the camera. Allow it in Settings > Sinew > Camera, or type the code."
+                    } else { scanning = true }
+                } label: {
+                    Label(scanned ? "Code filled in from the sheet" : "Scan the recovery sheet",
+                          systemImage: scanned ? "checkmark.circle.fill" : "qrcode.viewfinder")
+                }
+                TextField("Or type or paste your recovery code", text: $code, axis: .vertical)
                     .font(.system(.body, design: .monospaced))
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
                 // The system paste button: no permission prompt, and one tap.
@@ -132,6 +146,20 @@ struct RestoreView: View {
         .safeAreaInset(edge: .bottom) {
             Button(working ? "Restoring…" : "Restore") { Task { await restore() } }
                 .buttonStyle(PrimaryButtonStyle()).disabled(file == nil || code.count < 52 || working).padding()
+        }
+        .sheet(isPresented: $scanning) {
+            NavigationStack {
+                QRScannerView { text in
+                    // Only a Sinew recovery sheet fills the code; anything else is ignored. The code stays on this iPhone.
+                    if let found = RecoveryKit.code(fromScan: text) { code = found; scannedCode = found; error = nil }
+                    else { error = "That QR code isn't a Sinew recovery sheet." }
+                    scanning = false
+                }
+                .ignoresSafeArea()
+                .navigationTitle("Scan the recovery sheet")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } } }
+            }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             guard case .success(let url) = result else { return }

@@ -105,9 +105,9 @@ struct FamilyInterviewView: View {
                             .focused($focused, equals: entry.id)
                             .submitLabel(.next)
                             .onSubmit { addRowIfNeeded(step, after: entry.id) }
-                        HStack {
+                        AdaptiveRow {
                             TextField("Last name", text: $entry.familyName)
-                            TextField("Born", text: $entry.birthYear).keyboardType(.numberPad).frame(minWidth: 64, maxWidth: 110)
+                            TextField("Born", text: $entry.birthYear).keyboardType(.numberPad).frame(minWidth: 64, maxWidth: 140)
                                 .accessibilityLabel("Birth year")
                         }
                         Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
@@ -146,14 +146,27 @@ struct FamilyInterviewView: View {
         .id(stepIndex)
     }
 
+    /// A calm finish that says what was made: people, generations and family lines. No confetti.
     private var finished: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "tree").font(.system(size: 44)).foregroundStyle(Palette.mulberryInk).accessibilityHidden(true)
-            Text("Your tree is started").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
-            Text(addedCount == 0 ? "Nothing new was added. You can run this again any time from Settings."
-                 : "\(addedCount) \(addedCount == 1 ? "person" : "people") added and linked. To keep going, open anyone in the tree and use + Parent, + Partner, + Child or + Sibling.")
-                .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
-            Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle())
+        let all = storedPeople.map(\.data)
+        let graph = FamilyGraph(people: all, relationships: storedRelationships.map(\.data))
+        let generations = root.map { Set(graph.generations(from: $0.id).values.filter { $0 != 99 }).count } ?? 1
+        let lines = Set(all.filter { $0.side.isLine }.map(\.side)).count
+        return VStack(spacing: Space.l) {
+            Image(systemName: "tree.fill").font(.system(size: 48)).foregroundStyle(Palette.sageInk).accessibilityHidden(true)
+            Text(addedCount == 0 ? "Nothing new this time" : "Your tree has \(all.count) \(all.count == 1 ? "person" : "people")")
+                .font(TypeRamp.title).foregroundStyle(Palette.plumNoir).multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            if addedCount == 0 {
+                Text("You can run this again any time from Settings.")
+                    .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
+            } else {
+                Text("\(generations) \(generations == 1 ? "generation" : "generations")\(lines > 0 ? ", \(lines) family \(lines == 1 ? "line" : "lines")" : "")")
+                    .font(.headline).foregroundStyle(Palette.muted)
+                Text("Tap anyone in the tree to add their family or record a story about them.")
+                    .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
+            }
+            Button(pushed ? "Done" : "See my tree") { dismiss() }.buttonStyle(PrimaryButtonStyle())
         }
         .padding(28)
     }
