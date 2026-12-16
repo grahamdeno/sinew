@@ -84,6 +84,14 @@ struct FamilyCanvas: View {
     private var builder: FamilyBuilder { FamilyBuilder(graph: graph, rootID: app.isKeeper ? rootID : nil, lines: app.lines) }
     private var focus: PersonData? { graph.people[focusID] ?? graph.people[rootID] }
     private func person(_ id: UUID) -> PersonData? { graph.people[id] }
+    /// A family line picked from the chips above the tree; people outside it fade (their tags still say which line).
+    @State private var lineFilter: Side?
+
+    private func faded(_ p: PersonData) -> Bool {
+        guard let lineFilter else { return false }
+        return p.side != lineFilter && p.side != .core
+    }
+
     private var isRootFocus: Bool { (focus?.id ?? rootID) == rootID }
     private var you: Bool { isRootFocus && app.isKeeper }
 
@@ -167,6 +175,7 @@ struct FamilyCanvas: View {
         switch n.kind {
         case .person(let p, let note):
             PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id]) { tapped(p.id) }
+                .opacity(faded(p) ? 0.35 : 1)
                 .contextMenu { Button("Open \(p.givenName)'s page", systemImage: "person.text.rectangle") { onOpen(p.id) } }
                 .accessibilityAction(named: "Open their page") { onOpen(p.id) }
                 .treeNode(n.key)
@@ -199,8 +208,44 @@ struct FamilyCanvas: View {
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Palette.card.opacity(0.95), in: Capsule())
             }
+            lineChips
         }
         .padding(12)
+    }
+
+    /// Each family line with how many people are on it. Tap one to fade everyone outside it; tap again to clear.
+    @ViewBuilder private var lineChips: some View {
+        let counts = Dictionary(grouping: people.filter { $0.side.isLine }, by: \.side).mapValues(\.count)
+        let lines = app.lines.filter { (counts[$0.id] ?? 0) > 0 }
+        if lines.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Space.s) {
+                    ForEach(lines) { line in
+                        let on = lineFilter == line.id
+                        let colors = Palette.line(line.colorIndex)
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { lineFilter = on ? nil : line.id }
+                        } label: {
+                            HStack(spacing: Space.xs) {
+                                if on { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                                Text("\(SideTag.shortName(line.name)) · \(counts[line.id] ?? 0)")
+                            }
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(colors.ink)
+                            .padding(.horizontal, Space.m)
+                            .frame(minHeight: 44)
+                            .background(colors.tint, in: Capsule())
+                            .overlay(Capsule().stroke(on ? colors.ink : .clear, lineWidth: 1.5))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(line.name), \(counts[line.id] ?? 0) people")
+                        .accessibilityHint(on ? "Shows everyone again" : "Fades people outside this line")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+            .frame(maxWidth: 280)
+        }
     }
 
     /// One control on the tree: put the person in the middle back in the middle, at normal size.

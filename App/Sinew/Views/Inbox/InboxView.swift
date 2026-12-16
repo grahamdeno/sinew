@@ -138,7 +138,14 @@ struct SuggestionCard: View {
                 // What the suggestion changes, against what this phone holds now (CR-08).
                 let old = sync.existing(for: p)
                 let verb = p.isDeletion ? "Remove " : old == nil ? "New " : "Change "
-                HStack { Tag(text: verb + (old ?? p).kindLabel.lowercased(), kind: .gold); Spacer() }
+                // Which family line it joins, in words, so approving is one informed tap.
+                let scope = app.store.policy.scope(for: SuggestionMerge.merge(p, over: old))
+                let line = app.lines.first { $0.id.rawValue == scope.rawValue }
+                HStack {
+                    Tag(text: verb + (old ?? p).kindLabel.lowercased(), kind: .gold)
+                    if let line, !p.isDeletion { Tag(text: line.name, kind: .line(line.colorIndex)) }
+                    Spacer()
+                }
                 Text(p.isDeletion ? (old?.summary ?? "An item that's already gone") : p.summary)
                     .font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
                 if p.isDeletion, case .person? = old {
@@ -148,7 +155,7 @@ struct SuggestionCard: View {
                 }
                 if !p.isDeletion {
                     detail(p)
-                    AudienceLabel(scope: app.store.policy.scope(for: SuggestionMerge.merge(p, over: old)))
+                    AudienceLabel(scope: scope)
                 }
             }
             if !item.note.isEmpty { Text("“\(item.note)”").font(.subheadline).italic().foregroundStyle(Palette.muted) }

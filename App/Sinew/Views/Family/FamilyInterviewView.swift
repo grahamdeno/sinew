@@ -77,6 +77,12 @@ struct FamilyInterviewView: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
+                    // How far there is to go, so the interview is a finite task.
+                    let position = min(stepIndex + 1, max(steps.count, 1))
+                    Text("Question \(position) of \(steps.count)").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
+                    ProgressView(value: Double(position), total: Double(max(steps.count, 1)))
+                        .tint(Palette.mulberryInk)
+                        .accessibilityHidden(true)
                     Text(question(step, anchor: anchor)).font(Typeface.serif(26, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
                     Text(hint(step, anchor: anchor)).font(.subheadline).foregroundStyle(Palette.muted)
                     let known = alreadyRecorded(step, anchor: anchor)
@@ -123,6 +129,13 @@ struct FamilyInterviewView: View {
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(saving)
                 .listRowBackground(Color.clear)
+                if addedCount > 0 && stepIndex + 1 < steps.count && !entries.contains(where: { !$0.person.isEmpty }) {
+                    // Stop with what is already in; the rest can be done later from Settings.
+                    Button("Stop here, \(addedCount) \(addedCount == 1 ? "person" : "people") added") { stepIndex = steps.count }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(saving)
+                        .listRowBackground(Color.clear)
+                }
             }
         }
         .scrollContentBackground(.hidden)
@@ -133,7 +146,7 @@ struct FamilyInterviewView: View {
         VStack(spacing: 16) {
             Image(systemName: "tree").font(.system(size: 44)).foregroundStyle(Palette.mulberryInk).accessibilityHidden(true)
             Text("Your tree is started").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
-            Text(addedCount == 0 ? "Nothing new was added. You can run this again any time from the Family tab."
+            Text(addedCount == 0 ? "Nothing new was added. You can run this again any time from Settings."
                  : "\(addedCount) \(addedCount == 1 ? "person" : "people") added and linked. To keep going, open anyone in the tree and use + Parent, + Partner, + Child or + Sibling.")
                 .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
             Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle())
