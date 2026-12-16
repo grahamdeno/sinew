@@ -278,9 +278,19 @@ struct DocumentEditor: View {
         Form {
             Section("Document") {
                 TextField("Title, for example Birth certificate", text: $draft.title)
-                Picker("Category", selection: Binding(get: { draft.category }, set: { draft.category = $0; categoryTouched = true })) {
-                    ForEach(DocumentCategory.allCases) { Text($0.label).tag($0) }
+                // The guessed kind is already selected; any other kind is one tap.
+                VStack(alignment: .leading, spacing: Space.s) {
+                    Text("Kind").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
+                    FlowLayout(spacing: Space.s) {
+                        ForEach(DocumentCategory.allCases) { c in
+                            ChoiceChip(text: c.label, isOn: draft.category == c) {
+                                draft.category = c
+                                categoryTouched = true
+                            }
+                        }
+                    }
                 }
+                .padding(.vertical, Space.xs)
                 TextField("Year", text: $draft.yearLabel)
                 NavigationLink { PeoplePicker(selection: $draft.personIDs) } label: {
                     LabeledContent("About", value: draft.personIDs.isEmpty ? "Choose" : "\(draft.personIDs.count) people")

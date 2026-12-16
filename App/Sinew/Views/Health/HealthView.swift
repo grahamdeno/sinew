@@ -19,23 +19,39 @@ struct HealthView: View {
         return HealthPatterns.find(for: root, graph: graph, conditions: conditions.map(\.data))
     }
     private var coreAndChildren: [Person] { people.filter { $0.side == .core } }
+    private var rootName: String {
+        guard let root else { return "" }
+        return root == app.keeperPersonID ? "You" : (people.first { $0.id == root }?.fullName ?? "")
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ScreenTitle(text: "Family health")
-                Text(coreAndChildren.count > 1 ? "Patterns for" : "What runs in the family").font(.subheadline).foregroundStyle(Palette.muted)
                 if coreAndChildren.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
+                    // One control that always shows whose patterns these are, however big the family.
+                    Menu {
+                        Picker("Patterns for", selection: Binding(get: { root }, set: { rootID = $0 })) {
                             ForEach(coreAndChildren) { p in
-                                Button { rootID = p.id } label: { Text(p.givenName).frame(minWidth: 44, minHeight: 44) }
-                                    .buttonStyle(.bordered)
-                                    .tint(p.id == root ? Palette.mulberryInk : Palette.muted)
-                                    .accessibilityAddTraits(p.id == root ? .isSelected : [])
+                                Text(p.id == app.keeperPersonID ? "You" : p.fullName).tag(UUID?.some(p.id))
                             }
                         }
+                    } label: {
+                        HStack(spacing: Space.s) {
+                            Text("Patterns for:").foregroundStyle(Palette.muted)
+                            Text(rootName).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                            Spacer()
+                            Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(Palette.mulberryInk)
+                        }
+                        .padding(.horizontal, Space.l)
+                        .frame(maxWidth: .infinity, minHeight: ButtonMetrics.height)
+                        .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).stroke(Palette.divider))
                     }
+                    .accessibilityLabel("Patterns for \(rootName)")
+                    .accessibilityHint("Choose whose patterns to show")
+                } else {
+                    Text("What runs in the family").font(.subheadline).foregroundStyle(Palette.muted)
                 }
                 if patterns.isEmpty {
                     EmptyStateView(symbol: "heart.text.square", title: "No patterns yet",

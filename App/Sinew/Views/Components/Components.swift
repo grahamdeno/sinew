@@ -293,3 +293,54 @@ struct AccountButton: ViewModifier {
 extension View {
     func accountButton() -> some View { modifier(AccountButton()) }
 }
+
+/// One choice among a few, shown as a pill. The chosen one is filled and carries a check, so color isn't the only sign.
+struct ChoiceChip: View {
+    let text: String
+    let isOn: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.xs) {
+                if isOn { Image(systemName: "checkmark").font(.caption.weight(.bold)).accessibilityHidden(true) }
+                Text(text)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(isOn ? Color.white : Palette.ink)
+            .padding(.horizontal, Space.m)
+            .frame(minHeight: 44)
+            .background(isOn ? Palette.mulberry : Palette.plumTint, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// Lays children out left to right, wrapping onto new lines, so chips never clip at large text sizes.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if x > 0 && x + size.width > width { y += rowHeight + spacing; x = 0; rowHeight = 0 }
+            x += size.width + spacing
+            widest = max(widest, x - spacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            if x > bounds.minX && x + size.width > bounds.maxX { y += rowHeight + spacing; x = bounds.minX; rowHeight = 0 }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
