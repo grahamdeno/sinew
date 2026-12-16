@@ -242,7 +242,7 @@ struct InviteView: View {
             } else if let invite {
                 Section {
                     QRCodeView(text: invite.url.absoluteString)
-                        .frame(maxWidth: 260, maxHeight: 260).frame(maxWidth: .infinity).padding(.vertical)
+                        .frame(minWidth: 220, maxWidth: 300, minHeight: 220, maxHeight: 300).frame(maxWidth: .infinity).padding(.vertical)
                     Text("They open Sinew on their iPhone, tap I have an invitation, and scan this code. It works once and expires in 24 hours.")
                         .font(.subheadline).foregroundStyle(Palette.muted)
                     Label("Key shared in person", systemImage: "person.2.wave.2").foregroundStyle(Palette.sageInk)

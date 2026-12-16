@@ -139,7 +139,7 @@ struct PatternCard: View {
                     if let p = people.first(where: { $0.id == id }) {
                         VStack(spacing: 2) {
                             InitialBadge(person: p.data, size: 32)
-                            Text(p.givenName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(1)
+                            Text(p.givenName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(2)
                         }
                     }
                 }

@@ -357,3 +357,14 @@ enum BuildInfo {
         #endif
     }()
 }
+
+/// Side by side normally; stacked at accessibility text sizes, so fields and labels never squeeze or clip.
+struct AdaptiveRow<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.s))
+                                                  : AnyLayout(HStackLayout(spacing: Space.s))
+        layout { content() }
+    }
+}

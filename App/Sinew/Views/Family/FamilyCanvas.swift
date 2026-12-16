@@ -577,7 +577,8 @@ struct PersonBox: View {
                 .font(Typeface.serif(compact ? 15 : 17, relativeTo: .headline)).foregroundStyle(Palette.ink)
                 .lineLimit(2).multilineTextAlignment(.center)
             if !person.familyName.isEmpty && label == nil {
-                Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(1)
+                Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(2)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
             if let years = years { Text(years).font(.caption2).foregroundStyle(Palette.muted) }
             // Both, always: the relationship and the family line in words, so color is never the only sign.

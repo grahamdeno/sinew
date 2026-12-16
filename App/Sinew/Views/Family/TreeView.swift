@@ -285,8 +285,12 @@ struct PersonCard: View {
                 SideTag(side: person.side)
             }
             Text(person.givenName + (isRoot ? " (you)" : "")).font(Typeface.serif(17, relativeTo: .headline))
-                .foregroundStyle(Palette.ink).lineLimit(2)
-            if !person.familyName.isEmpty { Text(person.familyName).font(.caption).foregroundStyle(Palette.muted).lineLimit(1) }
+                .foregroundStyle(Palette.ink).lineLimit(fillsWidth ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+            if !person.familyName.isEmpty {
+                Text(person.familyName).font(.caption).foregroundStyle(Palette.muted).lineLimit(fillsWidth ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(person.lifespan.isEmpty ? " " : person.lifespan).font(.caption).foregroundStyle(Palette.muted)
         }
         .frame(width: fillsWidth ? nil : 132, alignment: .leading)

@@ -105,9 +105,9 @@ struct FamilyInterviewView: View {
                             .focused($focused, equals: entry.id)
                             .submitLabel(.next)
                             .onSubmit { addRowIfNeeded(step, after: entry.id) }
-                        HStack {
+                        AdaptiveRow {
                             TextField("Last name", text: $entry.familyName)
-                            TextField("Born", text: $entry.birthYear).keyboardType(.numberPad).frame(minWidth: 64, maxWidth: 110)
+                            TextField("Born", text: $entry.birthYear).keyboardType(.numberPad).frame(minWidth: 64, maxWidth: 140)
                                 .accessibilityLabel("Birth year")
                         }
                         Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
