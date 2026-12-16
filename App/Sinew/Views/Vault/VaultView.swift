@@ -2,6 +2,7 @@ import PDFKit
 import PhotosUI
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 import VisionKit
 
 /// Screen 6: the documents vault. Scans become PDFs, sealed on this iPhone.
@@ -12,6 +13,8 @@ struct VaultView: View {
     @State private var scanning = false
     @State private var newDocument: DocumentData?
     @State private var category: DocumentCategory?
+    @State private var importingFile = false
+    @State private var photoItems: [PhotosPickerItem] = []
 
     var body: some View {
         ScrollView {
@@ -34,6 +37,15 @@ struct VaultView: View {
                         .background(Palette.brandSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     .disabled(!VNDocumentCameraViewController.isSupported)
+                    // Papers that are already on the phone: a PDF from Files, or photos of pages.
+                    HStack(spacing: Space.m) {
+                        Button { importingFile = true } label: { Label("From Files", systemImage: "folder") }
+                            .buttonStyle(SecondaryButtonStyle())
+                        PhotosPicker(selection: $photoItems, maxSelectionCount: 20, matching: .images) {
+                            Label("From Photos", systemImage: "photo.on.rectangle")
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                    }
                 }
                 SectionLabel(text: "Browse")
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
@@ -69,6 +81,55 @@ struct VaultView: View {
         }
         .sheet(item: $newDocument) { d in NavigationStack { DocumentEditor(draft: d, isNew: true) } }
         .navigationDestination(item: $category) { c in DocumentList(category: c) }
+        .fileImporter(isPresented: $importingFile, allowedContentTypes: [.pdf, .image]) { result in
+            guard case .success(let url) = result else { return }
+            importFile(url)
+        }
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            Task {
+                var images: [UIImage] = []
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) { images.append(image) }
+                }
+                photoItems = []
+                seal(VaultView.pdf(from: images))
+            }
+        }
+    }
+
+    /// A PDF is kept as it is; an image becomes a one-page PDF. Either way it is sealed like a scan.
+    private func importFile(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 50_000_000 else {
+            app.errorBanner = "That file is too large (50 MB at most)."
+            return
+        }
+        guard let data = try? Data(contentsOf: url) else { app.errorBanner = "That file couldn't be opened."; return }
+        if let pdf = PDFDocument(data: data), pdf.pageCount > 0 {
+            seal((data, pdf.pageCount))
+        } else if let image = UIImage(data: data) {
+            seal(VaultView.pdf(from: [image]))
+        } else {
+            app.errorBanner = "That file isn't a PDF or a picture."
+        }
+    }
+
+    private func seal(_ made: (data: Data, pages: Int)?) {
+        guard let made, made.pages > 0, let id = try? AttachmentStore.shared.save(made.data) else {
+            app.errorBanner = "Those pages couldn't be added."
+            return
+        }
+        newDocument = DocumentData(attachmentID: id, pageCount: made.pages)
+    }
+
+    /// One page per picture, in the order chosen.
+    static func pdf(from images: [UIImage]) -> (data: Data, pages: Int)? {
+        let pdf = PDFDocument()
+        for image in images { if let page = PDFPage(image: image) { pdf.insert(page, at: pdf.pageCount) } }
+        guard pdf.pageCount > 0, let data = pdf.dataRepresentation() else { return nil }
+        return (data, pdf.pageCount)
     }
 }
 
@@ -82,7 +143,7 @@ struct DocumentList: View {
         ScrollView {
             VStack(spacing: 10) {
                 let list = documents.filter { $0.category == category }
-                if list.isEmpty { EmptyStateView(symbol: category.symbol, title: "Nothing here yet", message: "Scanned documents in this category appear here.") }
+                if list.isEmpty { EmptyStateView(symbol: category.symbol, title: "Nothing here yet", message: "Documents in this category appear here.") }
                 ForEach(list) { DocumentRow(document: $0) }
             }
             .padding(20)
