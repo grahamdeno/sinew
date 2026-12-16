@@ -166,3 +166,27 @@ Keys, envelopes, manifest format, scope keys and removal. In-person QR invites k
 | Low (a) several pending requests | K5a |
 | Low (b) keeper key carried in the keeper object | J2, protocol step 2 |
 | Low (c) relay stores requests byte for byte | J1a |
+
+## Implementation notes (code branch)
+
+- Byte layout: every field is length-prefixed (4-byte big-endian), including the hex `familyID` and `inviteID`
+  (as UTF-8) and `role`; `n` and the scope count are bare 4-byte big-endian integers; scopes are sorted by raw value.
+  Reference: `relay/test/sas-ref.ts`; app: `App/Sinew/Sharing/RemoteInvite.swift`. Shared vectors:
+  `relay/test/sas-vectors.json` (made by `relay/test/make-sas-vectors.ts`), checked by both test suites.
+- A join request with a commitment is MAC'd under the label `kin-join-v2` (and covers `commit`); without one it is
+  byte for byte the old `kin-join-v1` request, so a commitment can't be added or stripped without breaking the MAC.
+- Relay endpoints: `POST joins/{id}` now answers `{ok, n}`; `GET joins/{id}?raw=1` (keeper) returns
+  `[{n, body}]` with the stored bytes; `PUT joins/{id}/{n}/keeper` (keeper-signed request, `keeperSignPub` must be the
+  caller's) and `GET` of it (unsigned); `PUT joins/{id}/{n}/reveal` (unsigned, only after the keeper's answer) and
+  `GET` of it (keeper). Answers and reveals are write-once; the same bytes again succeed, different bytes get 409.
+  `DELETE joins/{id}` removes requests, answers and reveals and closes the invite.
+- J2 in code: the relative's phone takes the keeper's key from the manifest chain (readable unsigned), verified from
+  the link's pin, so a keeper who took over with the recovery key still works; the key in the answer must equal it.
+- The relative finds its answer by trying request numbers 1 to 5 and keeping the one whose signature covers the hash
+  of its own request bytes, so a lost reply to the post doesn't strand it.
+- The keeper's answer (nonce plus signature) is made and saved once; retries send those exact bytes, because a fresh
+  ECDSA signature would differ.
+- The invite link carries `m=1` when sent as a link. It only changes the relative's screens; the keeper's phone
+  decides from its own record (K1).
+- A phone that already has a family record ignores links in `AppState.handle(url:)` and in the sheet in RootView.
+  There is no UI test target yet, so this is held by those two guards, not a UI test.

@@ -166,6 +166,102 @@ final class SyncEngine: ObservableObject {
         }
     }
 
+    // MARK: Keeper: invitations sent as links (change 40; docs/proposals/remote-invite.md)
+
+    /// Invitations sent as links, newest first.
+    var remoteInvites: [(id: String, record: RemoteInviteRecord)] {
+        guard let link, link.role == .keeper else { return [] }
+        return StoreLocal(store: store, link: link).sharing.remoteInvites.map { (id: $0.key, record: $0.value) }
+            .sorted { $0.record.createdAt > $1.record.createdAt }
+    }
+
+    func remoteInvite(_ id: String) -> RemoteInviteRecord? {
+        guard let link else { return nil }
+        return StoreLocal(store: store, link: link).sharing.remoteInvites[id]
+    }
+
+    private func updateRemote(_ id: String, _ change: (inout RemoteInviteRecord) -> Void) throws {
+        guard let link else { return }
+        let local = StoreLocal(store: store, link: link)
+        guard var rec = local.sharing.remoteInvites[id] else { return }
+        change(&rec)
+        local.sharing.remoteInvites[id] = rec
+        try store.context.save()
+    }
+
+    /// A new invitation for sending as a link. Always new, never the QR on screen, and recorded on this phone as a
+    /// link before the share sheet opens (K1).
+    func makeRemoteInvite(role: Role, scopes: [Scope], name: String, personID: UUID?) async -> Invite? {
+        var made: Invite?
+        let failure = await run {
+            guard let link, link.role == .keeper else { throw WireError.notKeeper }
+            var invite = try makeInvite(role: role, scopes: scopes)
+            invite.remote = true
+            let local = StoreLocal(store: store, link: link)
+            // Finished invitations older than a week are forgotten, so the list stays short.
+            local.sharing.remoteInvites = local.sharing.remoteInvites.filter { _, r in
+                !(r.dead || r.added) || Date().timeIntervalSince(r.createdAt) < 7 * 24 * 3600
+            }
+            local.sharing.remoteInvites[invite.inviteID] = RemoteInviteRecord(link: invite.url.absoluteString, name: name,
+                                                                              personID: personID, createdAt: Date())
+            try store.context.save()
+            made = invite
+        }
+        if failure != nil { return nil }
+        return made
+    }
+
+    /// One pass over an invitation sent as a link: answers requests and reads reveals (K2-K4).
+    @discardableResult
+    func pollRemoteInvite(_ id: String) async -> String? {
+        await run {
+            guard let link, link.role == .keeper, var rec = remoteInvite(id), !rec.dead, !rec.added else { return }
+            let relay = try RelayClient.make(familyID: link.familyID, identity: identity)
+            let local = StoreLocal(store: store, link: link)
+            defer { local.sharing.remoteInvites[id] = rec; try? store.context.save() }
+            try await RemoteInviteKeeper(relay: relay, identity: identity).poll(&rec) { r in
+                local.sharing.remoteInvites[id] = r
+                try store.context.save()
+            }
+            if rec.dead { try? await relay.closeInvite(id) }
+        }
+    }
+
+    /// The keeper typed the code the relative read out (K5a).
+    func checkRemoteCode(_ id: String, typed: Int) async -> RemoteInviteKeeper.CodeResult {
+        var result = RemoteInviteKeeper.CodeResult.dead
+        await run {
+            guard let link else { return }
+            let relay = try RelayClient.make(familyID: link.familyID, identity: identity)
+            try updateRemote(id) { rec in result = RemoteInviteKeeper(relay: relay, identity: identity).check(typed, &rec) }
+            if result == .dead { try? await relay.closeInvite(id) }
+        }
+        return result
+    }
+
+    /// The relative's name and keys from the checked request, exactly as held on this phone (K5).
+    func remoteCandidate(_ id: String, hash: String) -> (JoinCandidate, Invite)? {
+        guard let rec = remoteInvite(id), !rec.dead, let invite = rec.invite, let req = rec.requests[hash], req.nonceJ != nil,
+              let j = try? WireJSON.decode(JoinRequest.self, req.body), let name = try? j.open(secret: invite.secret) else { return nil }
+        return (JoinCandidate(request: j, name: name, safetyCode: ""), invite)
+    }
+
+    @discardableResult
+    func admitRemote(_ id: String, hash: String) async -> String? {
+        guard let pair = remoteCandidate(id, hash: hash) else { return "This invitation can't be used any more." }
+        if let failure = await admit(pair.0, invite: pair.1, personID: remoteInvite(id)?.personID) { return failure }
+        return await run { try updateRemote(id) { $0.added = true } }
+    }
+
+    @discardableResult
+    func cancelRemoteInvite(_ id: String) async -> String? {
+        await run {
+            guard let link else { return }
+            try updateRemote(id) { $0.kill("You cancelled this invitation.") }
+            try? await RelayClient.make(familyID: link.familyID, identity: identity).closeInvite(id)
+        }
+    }
+
     /// Removes a member: new keys for every scope they held, records sealed again, and the others sent the new keys.
     /// Anything the member already downloaded stays on their phone (stated in the app).
     @discardableResult
@@ -267,12 +363,58 @@ final class SyncEngine: ObservableObject {
     /// Sends the join request; the keeper's phone must then add this person.
     @discardableResult
     func requestJoin(_ invite: Invite, name: String) async -> String? {
-        await run {
+        if invite.remote { return await requestRemoteJoin(invite, name: name) }
+        return await run {
             let relay = try RelayClient.make(familyID: invite.familyID, identity: identity)
             try await relay.postJoin(try JoinRequest.make(invite: invite, me: identity, name: name), inviteID: invite.inviteID)
             if link != nil { leaveFamily() }
             store.context.insert(FamilyLink(familyID: invite.familyID, pin: invite.pin, role: invite.role, scopes: invite.scopes))
             try store.context.save()
+        }
+    }
+
+    /// Joining by link: the request and its nonce are made once and saved on this phone before they are sent (J1).
+    private func requestRemoteJoin(_ invite: Invite, name: String) async -> String? {
+        await run {
+            let relay = try RelayClient.make(familyID: invite.familyID, identity: identity)
+            let attempt = try RemoteJoiner.start(invite, me: identity, name: name)
+            if link != nil { leaveFamily() }
+            let newLink = FamilyLink(familyID: invite.familyID, pin: invite.pin, role: invite.role, scopes: invite.scopes)
+            store.context.insert(newLink)
+            StoreLocal(store: store, link: newLink).sharing.joining = attempt
+            try store.context.save()
+            do {
+                try await relay.postRemoteJoin(attempt.body, inviteID: invite.inviteID)
+            } catch {
+                // Nothing reached the keeper: forget the attempt, so the relative can try again from the start.
+                store.context.delete(newLink)
+                try? store.context.save()
+                throw error
+            }
+        }
+    }
+
+    /// Joining by link: whether this phone is waiting on the safety-code check, its code once ready, and why it
+    /// stopped if it did.
+    var joining: JoinAttempt? {
+        guard let link, link.role != .keeper else { return nil }
+        return StoreLocal(store: store, link: link).sharing.joining
+    }
+    @Published private(set) var joinCode: String?
+
+    /// One pass of the relative's side of the check (J1a, J2, J3). Quiet on network errors: the waiting screen
+    /// keeps trying.
+    func advanceRemoteJoin() async {
+        await run {
+            guard let link, link.role != .keeper, var attempt = joining, attempt.failed.isEmpty else { return }
+            let local = StoreLocal(store: store, link: link)
+            let relay = try RelayClient.make(familyID: link.familyID, identity: identity)
+            let code = try? await RemoteJoiner(relay: relay, identity: identity).advance(&attempt) { a in
+                local.sharing.joining = a
+                try store.context.save()
+            }
+            local.sharing.joining = attempt
+            if let code { joinCode = SAS.format(code) }
         }
     }
 
@@ -342,6 +484,7 @@ final class SyncEngine: ObservableObject {
         for key in ["headSeqs", "recordTypes", "wasMember"] { UserDefaults.standard.removeObject(forKey: key) }
         pendingWidening = []
         unopenedSuggestions = 0
+        joinCode = nil
     }
 
     /// The keeper removes the whole family from the family server (CR-26). This phone's own records stay.

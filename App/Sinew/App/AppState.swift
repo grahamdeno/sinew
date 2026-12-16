@@ -220,7 +220,10 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// A phone that already has a family record ignores invitation links (change 40, Q4). Opening a link never
+    /// changes anything by itself: the relative still gives a name and taps Ask to join.
     func handle(url: URL) {
+        guard !isSetUp else { return }
         if let invite = Invite(url: url) { pendingInvite = invite }
     }
 

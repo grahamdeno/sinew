@@ -100,6 +100,16 @@ struct MembersView: View {
                         .disabled(sync.isSyncing)
                     }
                 }
+                if !sync.remoteInvites.isEmpty {
+                    Section("Invitations sent") {
+                        ForEach(sync.remoteInvites, id: \.id) { item in
+                            NavigationLink { RemoteInviteView(id: item.id) } label: {
+                                LabeledContent(item.record.name.isEmpty ? "Invitation" : item.record.name,
+                                               value: Self.status(item.record))
+                            }
+                        }
+                    }
+                }
                 Section("Who can see what") {
                     if members.filter({ $0.memberID != app.identity.memberID }).isEmpty { Text("No relatives yet.").foregroundStyle(Palette.muted) }
                     ForEach(members.filter { $0.memberID != app.identity.memberID }) { m in
@@ -177,7 +187,17 @@ struct MembersView: View {
     }
 }
 
-/// Screen 8: invite a relative in person with a one-time code.
+extension MembersView {
+    static func status(_ r: RemoteInviteRecord) -> String {
+        if r.added { return "Added" }
+        if r.dead { return "Stopped" }
+        if !r.ready.isEmpty { return "Check the code" }
+        if !r.requests.isEmpty { return "Checking" }
+        return "Sent"
+    }
+}
+
+/// Screen 8: invite a relative in person with a one-time code, or by link with a code read on a call (change 40).
 struct InviteView: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var sync: SyncEngine
@@ -191,6 +211,10 @@ struct InviteView: View {
     @State private var invite: Invite?
     @State private var candidates: [SyncEngine.JoinCandidate] = []
     @State private var error: String?
+    /// Sent as a link: the share sheet, then the check screen for that invitation (change 40).
+    @State private var shareText: String?
+    @State private var remoteID: String?
+    @State private var makingLink = false
     /// Set when the invite starts from a person's page.
     private let presetPersonID: UUID?
 
@@ -209,7 +233,43 @@ struct InviteView: View {
         }
     }
 
+    private var chosenName: String { people.first { $0.id == personID }?.givenName ?? "" }
+
+    private var scopes: [Scope] {
+        [.core] + app.lines.filter { shared.contains($0.id) }.map { Scope(side: $0.id) }
+    }
+
+    /// Written for pasting, because a sinew:// link may not be tappable in Messages (Q4).
+    private func message(for invite: Invite) -> String {
+        let greeting = chosenName.isEmpty ? "Here's" : "\(chosenName), here's"
+        return """
+        \(greeting) your invitation to our family in Sinew. Install Sinew, open it, tap Join a family, then tap Paste. (If the link below is tappable, tapping it does the same.) Then call me so we can check a code.
+
+        \(invite.url.absoluteString)
+        """
+    }
+
+    private func sendLink() {
+        makingLink = true
+        Task {
+            if let made = await sync.makeRemoteInvite(role: role, scopes: scopes, name: chosenName, personID: personID) {
+                shareText = message(for: made)
+                remoteID = made.inviteID
+            } else { error = sync.lastError ?? "Only the keeper can invite." }
+            makingLink = false
+        }
+    }
+
     var body: some View {
+        if let remoteID, shareText == nil {
+            RemoteInviteView(id: remoteID)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         Form {
             if invite == nil {
                 Section {
@@ -270,12 +330,16 @@ struct InviteView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if invite == nil {
-                Button("Show invitation code", systemImage: "qrcode") {
-                    var scopes: [Scope] = [.core]
-                    scopes += app.lines.filter { shared.contains($0.id) }.map { Scope(side: $0.id) }
-                    do { invite = try sync.makeInvite(role: role, scopes: scopes) } catch { self.error = "Only the keeper can invite." }
+                VStack(spacing: 8) {
+                    Button("Show code to scan here", systemImage: "qrcode") {
+                        do { invite = try sync.makeInvite(role: role, scopes: scopes) } catch { self.error = "Only the keeper can invite." }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    // Each link is a new invitation, never the code on screen (K1).
+                    Button(makingLink ? "Making the link…" : "Send by Messages", systemImage: "message") { sendLink() }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(makingLink)
                 }
-                .buttonStyle(PrimaryButtonStyle())
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .background(.bar)
             }
@@ -284,6 +348,9 @@ struct InviteView: View {
         // only because of an earlier choice of person is turned off again, so a mistaken pick shares nothing.
         .onChange(of: personID) { _, id in applyAutoLine(for: id) }
         .onAppear { if presetPersonID != nil && autoLine == nil && shared.isEmpty { applyAutoLine(for: presetPersonID) } }
+        .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
+            ShareSheet(items: [shareText ?? ""])
+        }
         .task(id: invite?.inviteID) {
             guard let invite else { return }
             while !Task.isCancelled {

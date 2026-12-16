@@ -101,5 +101,27 @@ struct RelayClient: RelayAPI {
     }
     func joins(_ inviteID: String) async throws -> [JoinRequest] { try await json([JoinRequest].self, "GET", "/joins/\(inviteID)") }
     func closeInvite(_ inviteID: String) async throws { _ = try await send("DELETE", "/joins/\(inviteID)") }
+
+    // Remote invitations (change 40).
+    func postRemoteJoin(_ body: Data, inviteID: String) async throws {
+        _ = try await send("POST", "/joins/\(inviteID)", body: body, signed: false)
+    }
+    func rawJoins(_ inviteID: String) async throws -> [NumberedJoin] {
+        try await json([NumberedJoin].self, "GET", "/joins/\(inviteID)?raw=1")
+    }
+    func putKeeperNonce(_ body: Data, inviteID: String, n: Int) async throws {
+        _ = try await send("PUT", "/joins/\(inviteID)/\(n)/keeper", body: body)
+    }
+    func keeperNonce(inviteID: String, n: Int) async throws -> Data? {
+        do { return try await send("GET", "/joins/\(inviteID)/\(n)/keeper", signed: false) }
+        catch RelayError.http(404, _) { return nil }
+    }
+    func putReveal(_ body: Data, inviteID: String, n: Int) async throws {
+        _ = try await send("PUT", "/joins/\(inviteID)/\(n)/reveal", body: body, signed: false)
+    }
+    func reveal(inviteID: String, n: Int) async throws -> Data? {
+        do { return try await send("GET", "/joins/\(inviteID)/\(n)/reveal") }
+        catch RelayError.http(404, _) { return nil }
+    }
     func deleteFamily() async throws { _ = try await send("DELETE", "/family") }
 }

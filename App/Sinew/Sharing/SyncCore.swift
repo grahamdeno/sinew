@@ -50,6 +50,16 @@ protocol RelayAPI {
     func postJoin(_ j: JoinRequest, inviteID: String) async throws
     func joins(_ inviteID: String) async throws -> [JoinRequest]
     func closeInvite(_ inviteID: String) async throws
+    // Remote invitations (change 40; docs/proposals/remote-invite.md). Posting, reading the keeper's answer and
+    // revealing are unsigned, because the relative isn't a member yet.
+    func postRemoteJoin(_ body: Data, inviteID: String) async throws
+    func rawJoins(_ inviteID: String) async throws -> [NumberedJoin]
+    func putKeeperNonce(_ body: Data, inviteID: String, n: Int) async throws
+    /// nil until the keeper has answered that request.
+    func keeperNonce(inviteID: String, n: Int) async throws -> Data?
+    func putReveal(_ body: Data, inviteID: String, n: Int) async throws
+    /// nil until the relative has revealed.
+    func reveal(inviteID: String, n: Int) async throws -> Data?
     func deleteFamily() async throws
 }
 
@@ -101,6 +111,10 @@ struct SharingState: Codable, Equatable {
     var wasMember = false
     /// Suggestions this phone couldn't open; kept on the relay, never deleted unread (CR-20).
     var unopenedSuggestions = 0
+    /// Keeper: invitations sent as links, by invite ID (change 40, K1-K6).
+    var remoteInvites: [String: RemoteInviteRecord] = [:]
+    /// Relative: joining by link (change 40, J1).
+    var joining: JoinAttempt?
 
     init() {}
 
@@ -113,7 +127,7 @@ struct SharingState: Codable, Equatable {
     // Missing fields decode to their defaults, so later builds can add state without losing it (CR-29).
     enum CodingKeys: String, CodingKey {
         case published, heads, granted, pendingMembers, confirmedWidening, seen, seenSeq, wasMember, unopenedSuggestions
-        case pendingRemovals, restoredNeedsMerge, dropUnreadable, unconfirmedScopes
+        case pendingRemovals, restoredNeedsMerge, dropUnreadable, unconfirmedScopes, remoteInvites, joining
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -130,6 +144,8 @@ struct SharingState: Codable, Equatable {
         restoredNeedsMerge = try c.decodeIfPresent(Bool.self, forKey: .restoredNeedsMerge) ?? false
         dropUnreadable = try c.decodeIfPresent(Bool.self, forKey: .dropUnreadable) ?? false
         unconfirmedScopes = try c.decodeIfPresent([String].self, forKey: .unconfirmedScopes) ?? []
+        remoteInvites = try c.decodeIfPresent([String: RemoteInviteRecord].self, forKey: .remoteInvites) ?? [:]
+        joining = try c.decodeIfPresent(JoinAttempt.self, forKey: .joining)
     }
 }
 

@@ -27,6 +27,7 @@ struct RootView: View {
         .screenBackground()
         .task { await app.becameActive() }
         .onAppear { BannerWindow.install(app: app); LockWindow.install(app: app) }
+        .onOpenURL { url in if url.host == "join" { app.handle(url: url) } }
         .sheet(item: Binding(get: { app.isSetUp ? nil : app.pendingInvite.map(InviteBox.init) },
                              set: { if $0 == nil { app.pendingInvite = nil } })) { box in
             NavigationStack { JoinFamilyView(prefilled: box.invite) }
