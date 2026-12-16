@@ -14,7 +14,11 @@ struct MembersView: View {
     @State private var inviteAfterCode = false
 
     /// The keeper's sharing ID, so the family server can be set to accept only this iPhone during testing (SR-08).
-    private var sharingIDSection: some View {
+    @ViewBuilder private var sharingIDSection: some View {
+        if BuildInfo.isTestBuild { sharingIDContent }
+    }
+
+    private var sharingIDContent: some View {
         Section {
             Text(app.identity.signPub.sha256.hex).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
         } header: { Text("This iPhone's sharing ID") } footer: {
@@ -25,7 +29,7 @@ struct MembersView: View {
     var body: some View {
         Form {
             if !SyncEngine.isAvailable {
-                Section { Text("Family sharing isn't switched on in this test build yet. Everything stays on this iPhone.") }
+                Section { Text("Family sharing is coming soon. Everything stays on this iPhone for now.") }
                 sharingIDSection
             } else if app.link == nil {
                 Section {

@@ -345,3 +345,15 @@ struct FlowLayout: Layout {
         }
     }
 }
+
+/// Test-only screens (the sharing ID that locks the test server) show in TestFlight and Xcode builds, never in the
+/// App Store release.
+enum BuildInfo {
+    static let isTestBuild: Bool = {
+        #if DEBUG
+        return true
+        #else
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }()
+}
