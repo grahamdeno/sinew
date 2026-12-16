@@ -1,6 +1,7 @@
 # Proposal: inviting a relative who isn't in the room (change 40)
 
-Status: revision 2, 16 December 2026, answering Fable's review of `8b8914e`
+Status: revision 3, 16 December 2026. Revision 2 answered Fable's review of `8b8914e`; revision 3 adds Fable's
+X1, X2 and low clarifications on `f7fdd8e` (Fable: ready to code once these are in)
 (`/mnt/project-files/sinew/fable-remote-invite-review-2026-12-16.md`, verdict "ready after fixes").
 No code until Fable passes this revision. Graham approved building change 40 on 16 December; it ships only after
 this review, the code review, and a relay deploy that Graham approves separately.
@@ -50,21 +51,27 @@ keeper's screen both say "on a call".
 ## Rules on the keeper's phone (not the relay's)
 
 The relay cannot be trusted to hold these. The keeper's phone stores, per remote `inviteID`, in the encrypted store:
-`remote = true`, the requests seen, each request's saved `keeperNonce`, attempt counts and a `dead` flag.
+`remote = true`, the request hashes seen with their request numbers, each request's saved `keeperNonce`, attempt counts and a `dead` flag.
 
 - **K1. Remote invites always need the check.** An invite made by "Send by Messages" is marked `remote` before the
   share sheet opens. A request on a remote invite without a valid `commit` and matching reveal is never addable;
   the keeper sees "Linda's copy of Sinew needs updating before she can join." A link and an on-screen QR never share
   a secret.
-- **K2. One keeper nonce per request.** `keeperNonce` is made once per request number, saved before it is sent, and
-  only that saved value is ever resent, whatever the relay reports.
-- **K3. Three requests per remote invite.** The keeper's phone counts requests itself and stops answering after
-  three, whatever the relay says.
+- **K2. One keeper nonce per request, keyed by the request's exact bytes.** `keeperNonce` is made once per
+  `SHA-256(exact request bytes as fetched)`, saved against that hash before it is sent, and only that saved value is
+  ever resent for that hash, whatever the relay reports. If a different request (different hash) appears under a
+  request number already answered, the invite is dead (K4): a relay could otherwise show request A, collect its
+  nonce, then show a request B chosen with that nonce known.
+- **K3. Three requests per remote invite.** The keeper's phone counts distinct request hashes itself and stops
+  answering after three, whatever the relay says.
 - **K4. Dead stays dead.** A wrong code typed twice, a reveal that doesn't match the commit, a bad signature or HMAC,
   or the keeper's Cancel marks the invite dead locally, then asks the relay to retire it. A dead invite is never
   answered again.
 - **K5. Add only what was checked.** On the right code, the keeper adds exactly the keys held locally from that
   request (the ones the commit covered). It never fetches the request again.
+- **K5a. Several pending requests.** The keeper types one code. The phone compares it with every pending request on
+  that invite whose reveal has matched, and adds the one that matches. If more than one matches, the invite is dead
+  (K4) and nobody is added.
 - **K6. More than one phone is a warning.** If requests on one remote invite come from two different signing keys,
   the keeper sees "More than one phone answered this invitation. It may have been forwarded." with **Cancel and send
   a new one** as the default button. Each request is still checked on its own if the keeper goes on.
@@ -72,15 +79,20 @@ The relay cannot be trusted to hold these. The keeper's phone stores, per remote
 ## Rules on the relative's phone
 
 - **J1.** `nonceJ` is made once per request, saved before the commit is sent, and never made again for that request.
-- **J2.** The keeper's signing key comes from the family manifest's keeper object on the relay. The phone checks its
-  hash against the pin in the link, and only then verifies the signature on `keeperNonce`. Any failure: "This
+- **J1a.** The relative's phone accepts the first valid `keeperNonce` for its request, saves it, and reveals once.
+  A second, different `keeperNonce` for the same request is a failure: "This invitation can't be checked. Ask for a
+  new one." The relative hashes the exact request bytes it sent, and the relay stores join requests byte for byte,
+  so both phones hash the same bytes.
+- **J2.** A relative is not a member yet and cannot read the manifest, so the keeper's object at
+  `joins/{inviteID}/{n}/keeper` carries the keeper's signing public key. The phone checks its hash against the pin in
+  the link, and only then verifies the signature on `keeperNonce`. Any failure: "This
   invitation can't be checked. Ask for a new one."
 - **J3.** The code is shown only after the reveal has been posted and the relay has accepted it.
 
 ## Protocol changes (version 1.3 draft)
 
 Notation: `||` joins byte strings; every variable-length field is prefixed with its length as a 4-byte big-endian
-integer; keys are raw 32-byte Curve25519 public keys; nonces are 32 bytes; `n` is a 4-byte big-endian request number.
+integer; keys are P-256 public keys in x963 form, 65 bytes (protocol 1.1 item 7); nonces are 32 bytes; `n` is a 4-byte big-endian request number.
 
 The link carries what the QR carries today (familyID, keeper signPub hash, invite secret, role, scopes) as
 `sinew://join?...`, parsed by the existing `Invite(url:)`. The app registers the `sinew` URL scheme. A pasted link
@@ -90,7 +102,7 @@ works the same.
    `commit = SHA-256("sinew-sas-commit-v1" || joinerSignPub || joinerAgreePub || nonceJ)`.
    The existing HMAC with the invite secret covers `commit` too.
 2. **Keeper nonce.** On a valid request the keeper posts to `joins/{inviteID}/{n}/keeper`:
-   `keeperNonce` and a signature by the keeper's signing key over
+   `keeperNonce`, the keeper's signing public key (J2), and a signature by the keeper's signing key over
    `"sinew-sas-keeper-v1" || familyID || inviteID || n || SHA-256(exact request bytes as fetched) || keeperNonce`.
 3. **Reveal.** The relative verifies it (J2) and posts `nonceJ` to `joins/{inviteID}/{n}/reveal`, HMAC'd with the
    invite secret over `"sinew-sas-reveal-v1" || inviteID || n || nonceJ`.
@@ -121,7 +133,8 @@ Positive: commit, keeper-nonce signature, reveal HMAC, the HKDF key and the six-
 leading zero).
 
 Rejection: a request without `commit` on a remote invite (K1); a reveal that doesn't match the commit; a second,
-different `keeperNonce` for the same request (K2); a fourth request (K3); any request or reveal after cancel (K4);
+different `keeperNonce` for the same request (K2, J1a); a different request shown under an already answered
+request number (K2, X1); two pending requests that both match the typed code (K5a); a fourth request (K3); any request or reveal after cancel (K4);
 a keeper-nonce signature over different request bytes; a keeper key that doesn't match the link's pin (J2).
 
 ## Before public release (not TestFlight)
@@ -148,3 +161,8 @@ Keys, envelopes, manifest format, scope keys and removal. In-person QR invites k
 | R7 display order | J3, step 3 |
 | R8 scope on the Add button | Step 3 |
 | R9 rejection vectors | Test vectors |
+| X1 nonce keyed by request hash, not number; relative accepts one keeper nonce | K2, K3, J1a |
+| X2 P-256 x963 keys, 65 bytes | Notation |
+| Low (a) several pending requests | K5a |
+| Low (b) keeper key carried in the keeper object | J2, protocol step 2 |
+| Low (c) relay stores requests byte for byte | J1a |
