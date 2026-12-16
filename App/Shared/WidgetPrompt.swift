@@ -7,6 +7,8 @@ struct WidgetPrompt: Codable, Equatable {
     var question: String
     /// The person the question is about, so tapping Record tags the story with them.
     var personID: UUID?
+    /// The day this prompt is for (start of day). The app writes a week of prompts at a time.
+    var day: Date? = nil
 
     static let appGroup = "group.com.grahamdeno.sinew"
     static let fileName = "widget-prompt.json"
@@ -16,11 +18,14 @@ struct WidgetPrompt: Codable, Equatable {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?.appendingPathComponent(fileName)
     }
 
-    static func load() -> WidgetPrompt {
-        guard let url = fileURL, let data = try? Data(contentsOf: url),
-              let prompt = try? JSONDecoder().decode(WidgetPrompt.self, from: data) else { return generic }
-        return prompt
+    /// The week of prompts, or nil if the file can't be read now (the phone is locked: the file has complete
+    /// protection) or doesn't exist.
+    static func loadWeek() -> [WidgetPrompt]? {
+        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode([WidgetPrompt].self, from: data)
     }
+
+    static var fileExists: Bool { fileURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
 
     /// The link the widget opens: straight to the recorder, tagged with the person if there is one.
     var url: URL {

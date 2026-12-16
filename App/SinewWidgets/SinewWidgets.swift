@@ -16,12 +16,25 @@ struct PromptEntry: TimelineEntry {
 struct PromptProvider: TimelineProvider {
     func placeholder(in context: Context) -> PromptEntry { PromptEntry(date: .now, prompt: .generic) }
     func getSnapshot(in context: Context, completion: @escaping (PromptEntry) -> Void) {
-        completion(PromptEntry(date: .now, prompt: context.isPreview ? WidgetPrompt(question: "Ask Linda about a first job", personID: nil) : WidgetPrompt.load()))
+        if context.isPreview {
+            completion(PromptEntry(date: .now, prompt: WidgetPrompt(question: "Ask Linda about a first job", personID: nil)))
+        } else {
+            completion(PromptEntry(date: .now, prompt: WidgetPrompt.loadWeek()?.last { ($0.day ?? .distantPast) <= .now } ?? .generic))
+        }
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<PromptEntry>) -> Void) {
-        // The app refreshes the prompt when it closes; the widget also checks again tomorrow morning.
-        let tomorrow = Calendar.current.nextDate(after: .now, matching: DateComponents(hour: 6), matchingPolicy: .nextTime) ?? .now.addingTimeInterval(86_400)
-        completion(Timeline(entries: [PromptEntry(date: .now, prompt: WidgetPrompt.load())], policy: .after(tomorrow)))
+        guard let week = WidgetPrompt.loadWeek(), !week.isEmpty else {
+            // Locked phone (the file is protected) or nothing written yet: a general prompt, and try again soon.
+            let retry: Date = WidgetPrompt.fileExists ? .now.addingTimeInterval(15 * 60) : .now.addingTimeInterval(6 * 3600)
+            completion(Timeline(entries: [PromptEntry(date: .now, prompt: .generic)], policy: .after(retry)))
+            return
+        }
+        // One entry per day from the week the app wrote; today's (or the latest past one) first.
+        let today = Calendar.current.startOfDay(for: .now)
+        let current = week.last { ($0.day ?? .distantPast) <= today } ?? week[0]
+        var entries = [PromptEntry(date: .now, prompt: current)]
+        for p in week { if let d = p.day, d > today { entries.append(PromptEntry(date: d, prompt: p)) } }
+        completion(Timeline(entries: entries, policy: .atEnd))
     }
 }
 
@@ -57,6 +70,7 @@ struct PromptWidgetView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(mulberry, in: Capsule())
+                .widgetAccentable()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .containerBackground(paper, for: .widget)

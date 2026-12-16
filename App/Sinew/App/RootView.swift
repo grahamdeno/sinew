@@ -33,8 +33,8 @@ struct RootView: View {
                     .first { $0.name == "person" }?.value.flatMap(UUID.init(uuidString:))
                 QuickActions.shared.recordAbout = person.flatMap { app.store.person($0) != nil ? $0 : nil }
                 QuickActions.shared.recordStory = true
-            } else {
-                app.handle(url: url)
+            } else if url.scheme == "sinew", url.host == "join" {
+                app.handle(url: url) // checked in full by Invite(url:) before use
             }
         }
         .onAppear { BannerWindow.install(app: app); LockWindow.install(app: app) }
