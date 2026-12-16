@@ -1,7 +1,9 @@
 # Proposal: inviting a relative who isn't in the room (change 40)
 
-Status: proposal for Fable's review, 16 December 2026. No code until it passes. Graham approved building change 40
-on 16 December; it ships only after this review, the code review, and a relay deploy that Graham approves separately.
+Status: revision 2, 16 December 2026, answering Fable's review of `8b8914e`
+(`/mnt/project-files/sinew/fable-remote-invite-review-2026-12-16.md`, verdict "ready after fixes").
+No code until Fable passes this revision. Graham approved building change 40 on 16 December; it ships only after
+this review, the code review, and a relay deploy that Graham approves separately.
 
 ## Why
 
@@ -9,53 +11,140 @@ Today an invitation is a QR code scanned from the keeper's screen, so the relati
 (protocol 1.1, first-build scope). Many relatives live far away. Protocol section "Inviting a relative" already
 plans a link for remote invites, with the F5 commit-reveal safety code (1.1 item 12, "before public release").
 
+## Who this protects against
+
+| Attacker | What they hold | What stops them |
+|---|---|---|
+| Someone who sees the link (carrier, forwarded message, another app) | Invite secret | The code check on the call |
+| The relay, or whoever breaks into it | No secret | Cannot forge a join request |
+| The relay working with a link holder | Secret, plus control of what each phone sees | The code check, with the limits held on the keeper's phone (rule K2) |
+| Someone who rewrites the link in transit | A link to their own family | The call: no request arrives, or the code is wrong |
+
+The check is only as good as the call: it assumes the keeper recognises the relative's voice. The doc and the
+keeper's screen both say "on a call".
+
 ## What the person sees
 
-1. Keeper: Invite > "Send by Messages" (next to the QR code). The share sheet opens with the link and one line:
-   "Open this on your iPhone with Sinew installed. Then call me to check the code."
-2. Relative: taps the link (or pastes it on the Join screen), gives a name, taps Ask to join. Their screen shows a
-   six-digit code once both sides have revealed (below).
-3. Keeper: sees "Linda wants to join", then the same six-digit code with "Read this to Linda on a call. Does Linda's
-   screen show the same code?" and two buttons: **Codes match, add Linda** / **Codes don't match**. "Don't match"
-   cancels the invitation and tells the keeper to make a new one. There is no Add button before the codes are shown.
-4. The QR code in person stays the default and needs no code check, as now.
+1. **Keeper:** Invite > "Send by Messages" (next to the QR code). This always makes a **new** invitation; the QR on
+   screen is never the same invitation as a link (rule K1). The share sheet text is written for the paste path,
+   because a `sinew://` link may not be tappable in Messages:
+   "Linda, here's your invitation to our family in Sinew. Install Sinew, open it, tap Join a family, then tap Paste.
+   (If the link below is tappable, tapping it does the same.) Then call me to check a code."
+2. **Relative:** taps the link or pastes it on the Join screen, gives a name, taps Ask to join. Their screen says
+   "Waiting for Graham…", then, only after their reveal has been sent and accepted, shows the six-digit code as two
+   groups of three with leading zeros ("042 917") and "Read this code to Graham on a call." A **Cancel request**
+   button is always visible.
+3. **Keeper:** sees "Linda wants to join". After the relative's reveal matches the commit, the keeper's screen shows
+   "Call Linda and ask for the six-digit code on her screen" and a number field. It never shows the code.
+   - Right code: the screen shows what will be granted and one button: **Add Linda as a contributor to Linda's
+     family and core** (role and family lines filled in from the invite).
+   - Wrong code: one retry for a typing mistake ("That code doesn't match. Check with Linda and type it again").
+     A second wrong code cancels the invitation and says "Ask Linda to tap Cancel request, then send a new
+     invitation."
+   - There is no Add button before the right code is typed.
+4. **In person:** the QR code stays the default and needs no code check, as now.
+5. **A phone that already has a family record ignores invitation links** (today `RootView.swift`,
+   `app.isSetUp ? nil`). This is a rule, with a UI test, so it survives later changes. Opening a link never changes
+   anything by itself: the relative still types a name and taps Ask to join.
+
+## Rules on the keeper's phone (not the relay's)
+
+The relay cannot be trusted to hold these. The keeper's phone stores, per remote `inviteID`, in the encrypted store:
+`remote = true`, the requests seen, each request's saved `keeperNonce`, attempt counts and a `dead` flag.
+
+- **K1. Remote invites always need the check.** An invite made by "Send by Messages" is marked `remote` before the
+  share sheet opens. A request on a remote invite without a valid `commit` and matching reveal is never addable;
+  the keeper sees "Linda's copy of Sinew needs updating before she can join." A link and an on-screen QR never share
+  a secret.
+- **K2. One keeper nonce per request.** `keeperNonce` is made once per request number, saved before it is sent, and
+  only that saved value is ever resent, whatever the relay reports.
+- **K3. Three requests per remote invite.** The keeper's phone counts requests itself and stops answering after
+  three, whatever the relay says.
+- **K4. Dead stays dead.** A wrong code typed twice, a reveal that doesn't match the commit, a bad signature or HMAC,
+  or the keeper's Cancel marks the invite dead locally, then asks the relay to retire it. A dead invite is never
+  answered again.
+- **K5. Add only what was checked.** On the right code, the keeper adds exactly the keys held locally from that
+  request (the ones the commit covered). It never fetches the request again.
+- **K6. More than one phone is a warning.** If requests on one remote invite come from two different signing keys,
+  the keeper sees "More than one phone answered this invitation. It may have been forwarded." with **Cancel and send
+  a new one** as the default button. Each request is still checked on its own if the keeper goes on.
+
+## Rules on the relative's phone
+
+- **J1.** `nonceJ` is made once per request, saved before the commit is sent, and never made again for that request.
+- **J2.** The keeper's signing key comes from the family manifest's keeper object on the relay. The phone checks its
+  hash against the pin in the link, and only then verifies the signature on `keeperNonce`. Any failure: "This
+  invitation can't be checked. Ask for a new one."
+- **J3.** The code is shown only after the reveal has been posted and the relay has accepted it.
 
 ## Protocol changes (version 1.3 draft)
 
-The invite link carries exactly what the QR carries today (familyID, keeper signPub hash, invite secret, role,
-scopes), as `sinew://join?...` (parsed by the existing `Invite(url:)`). The app registers the `sinew` URL scheme;
-a pasted link works too.
+Notation: `||` joins byte strings; every variable-length field is prefixed with its length as a 4-byte big-endian
+integer; keys are raw 32-byte Curve25519 public keys; nonces are 32 bytes; `n` is a 4-byte big-endian request number.
 
-Commit-reveal safety code, so that someone who intercepted or forwarded the link cannot grind keys until the
-six digits match:
+The link carries what the QR carries today (familyID, keeper signPub hash, invite secret, role, scopes) as
+`sinew://join?...`, parsed by the existing `Invite(url:)`. The app registers the `sinew` URL scheme. A pasted link
+works the same.
 
-1. Join request (unchanged fields) gains `commit = SHA-256("sinew-sas-commit-v1" || joinerSignPub || joinerAgreePub || nonceJ)`,
-   with a fresh 32-byte `nonceJ`. The HMAC with the invite secret covers `commit` too.
-2. The keeper's phone, on seeing a valid request, posts `keeperNonce` (fresh 32 bytes), signed by the keeper and
-   bound to `inviteID` and the request number, to `joins/{inviteID}/{n}/keeper`.
-3. The relative's phone fetches and verifies `keeperNonce` (keeper signPub is pinned by the link), then posts
-   `nonceJ` to `joins/{inviteID}/{n}/reveal`, HMAC'd with the invite secret.
-4. The keeper checks `nonceJ` against `commit`. Both phones compute
-   `SAS = uint32(SHA-256("sinew-sas-v1" || inviteID || keeperSignPub || joinerSignPub || joinerAgreePub || keeperNonce || nonceJ)[0..<4]) mod 1_000_000`,
-   shown as six digits.
-5. Only after the keeper taps "Codes match" does the keeper write the manifest and seal keys, as in step 4 today.
+1. **Commit.** The join request (existing fields) gains
+   `commit = SHA-256("sinew-sas-commit-v1" || joinerSignPub || joinerAgreePub || nonceJ)`.
+   The existing HMAC with the invite secret covers `commit` too.
+2. **Keeper nonce.** On a valid request the keeper posts to `joins/{inviteID}/{n}/keeper`:
+   `keeperNonce` and a signature by the keeper's signing key over
+   `"sinew-sas-keeper-v1" || familyID || inviteID || n || SHA-256(exact request bytes as fetched) || keeperNonce`.
+3. **Reveal.** The relative verifies it (J2) and posts `nonceJ` to `joins/{inviteID}/{n}/reveal`, HMAC'd with the
+   invite secret over `"sinew-sas-reveal-v1" || inviteID || n || nonceJ`.
+4. **Check and code.** The keeper checks `nonceJ` against `commit` (K4 on failure). Both phones compute
+   `k = HKDF-SHA256(ikm: inviteSecret, salt: empty, info: "sinew-sas-v1", length: 32)` and
+   `SAS = uint32_be(HMAC-SHA256(k, familyID || inviteID || n || commit || role || scopes || keeperSignPub || joinerSignPub || joinerAgreePub || keeperNonce || nonceJ)[0..<4]) mod 1_000_000`,
+   where `role` is one length-prefixed UTF-8 string and `scopes` is the sorted scope ids, count-prefixed, each
+   length-prefixed. Keying with the invite secret hides the code from the relay. The code is never used as a key or
+   password.
+5. **Add.** Only after the keeper types the right code and taps the Add button does the keeper write the manifest
+   and seal keys, as in step 4 today (K5).
 
-Limits: one link, one successful join, 24 hours (as today); at most 3 join requests per remote invite (down from 5);
-"Codes don't match" or a failed reveal retires the invite on the relay.
+Limits: one link, one successful join, 24 hours (as today); three requests per remote invite, enforced on the
+keeper's phone (K3) and also on the relay as a second line.
 
 ## Relay changes (relay/src/room.ts, needs Graham's go to deploy)
 
-- Accept `joins/{inviteID}/{n}/keeper` (keeper-signed) and `joins/{inviteID}/{n}/reveal` (HMAC'd), once each.
-- Retire an invite on the keeper's signed "cancel".
-- New shared vectors in `relay/test/vectors.json` for commit, SAS and the new objects; both sides must pass.
+- Accept `joins/{inviteID}/{n}/keeper` (keeper-signed) and `joins/{inviteID}/{n}/reveal` (HMAC'd), once each;
+  a second write is refused. The phones do not depend on this (K2, J1).
+- Retire an invite on the keeper's signed cancel. Three requests per remote invite.
+- The relay learns that an invite is remote, when both phones were online, and whether a check failed (a cancel
+  right after a reveal). That is timing and metadata, which version 1 already lists as not hidden. It cannot
+  compute the code. Names stay sealed.
+
+## Test vectors (`relay/test/vectors.json`, both sides must pass)
+
+Positive: commit, keeper-nonce signature, reveal HMAC, the HKDF key and the six-digit code (including one with a
+leading zero).
+
+Rejection: a request without `commit` on a remote invite (K1); a reveal that doesn't match the commit; a second,
+different `keeperNonce` for the same request (K2); a fourth request (K3); any request or reveal after cancel (K4);
+a keeper-nonce signature over different request bytes; a keeper key that doesn't match the link's pin (J2).
+
+## Before public release (not TestFlight)
+
+Replace the `sinew://` link with an `https` universal link that only Sinew can claim, with the invite secret after
+`#` so it is never sent to a server, and an "install Sinew" page when the app is missing.
 
 ## What doesn't change
 
 Keys, envelopes, manifest format, scope keys and removal. In-person QR invites keep working with no code check.
 
-## Questions for Fable
+## Changes from revision 1 (Fable's findings)
 
-1. Is 6 digits with commit-reveal enough here (an attacker gets one guess per request, 3 requests per invite)?
-2. Should the remote invite also require the relative to read the code back (two-way), or is keeper-reads enough?
-3. Anything the relay learns from the extra objects that it doesn't learn today?
-4. Is registering the `sinew` URL scheme acceptable, given that `Invite(url:)` already verifies every field?
+| Finding | Where |
+|---|---|
+| R1 link invites always checked; link and QR never share a secret | K1, step 1 of what the person sees |
+| R2 limits on the keeper's phone; nonces saved once | K2–K5, J1 |
+| Q2 relative reads, keeper types (one retry) | Step 3 of what the person sees |
+| Q4 existing family ignores links; share text for the paste path; universal link later | Steps 1 and 5, "Before public release" |
+| R3 second phone warning | K6 |
+| R4 relative told to cancel on mismatch | Step 3 |
+| R5 whole exchange bound, keyed with the secret; nonce signed over request hash | Protocol steps 2 and 4 |
+| R6 how the relative gets the keeper key | J2 |
+| R7 display order | J3, step 3 |
+| R8 scope on the Add button | Step 3 |
+| R9 rejection vectors | Test vectors |
