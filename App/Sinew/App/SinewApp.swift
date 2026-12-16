@@ -19,6 +19,7 @@ struct SinewApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
+                WidgetPromptWriter.update(app: app)
                 app.lock.lock()
             case .inactive:
                 LockWindow.cover(true, app: app)

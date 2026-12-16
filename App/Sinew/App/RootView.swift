@@ -26,6 +26,17 @@ struct RootView: View {
         }
         .screenBackground()
         .task { await app.becameActive() }
+        // Links into the app: the widget's "Record" (sinew://record), checked like any outside data.
+        .onOpenURL { url in
+            if url.scheme == "sinew", url.host == "record" {
+                let person = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                    .first { $0.name == "person" }?.value.flatMap(UUID.init(uuidString:))
+                QuickActions.shared.recordAbout = person.flatMap { app.store.person($0) != nil ? $0 : nil }
+                QuickActions.shared.recordStory = true
+            } else {
+                app.handle(url: url)
+            }
+        }
         .onAppear { BannerWindow.install(app: app); LockWindow.install(app: app) }
         .sheet(item: Binding(get: { app.isSetUp ? nil : app.pendingInvite.map(InviteBox.init) },
                              set: { if $0 == nil { app.pendingInvite = nil } })) { box in
@@ -43,10 +54,13 @@ struct MainTabs: View {
     @EnvironmentObject private var app: AppState
     @ObservedObject private var quick = QuickActions.shared
     @State private var recordingStory = false
+    @State private var storyAbout: UUID?
 
     private func takeQuickAction(_ on: Bool) {
         guard on else { return }
         quick.recordStory = false
+        storyAbout = quick.recordAbout
+        quick.recordAbout = nil
         if app.canEdit && !app.showRecoveryCode && !QuickActions.somethingPresented { recordingStory = true }
     }
     @Query private var suggestions: [SuggestionItem]
@@ -68,7 +82,7 @@ struct MainTabs: View {
                 .badge(app.isKeeper ? waiting : 0)
         }
         // "Record a story" from Siri, Spotlight or the Action button. Viewers can't add, so it just opens the app.
-        .sheet(isPresented: $recordingStory) { NavigationStack { StoryEditor(about: []) } }
+        .sheet(isPresented: $recordingStory) { NavigationStack { StoryEditor(about: storyAbout.map { [$0] } ?? []) } }
         // The request is taken once and cleared at once, so it never pops up later. If another sheet is already
         // open, the app simply opens where it was.
         .onChange(of: quick.recordStory) { _, on in takeQuickAction(on) }

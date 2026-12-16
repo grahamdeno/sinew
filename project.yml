@@ -19,6 +19,13 @@ targets:
     platform: iOS
     sources:
       - App/Sinew
+      - App/Shared
+    dependencies:
+      - target: SinewWidgets
+    entitlements:
+      path: Config/Sinew.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.grahamdeno.sinew]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.grahamdeno.sinew
@@ -39,6 +46,28 @@ targets:
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: NO
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+  SinewWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - App/SinewWidgets
+      - App/Shared
+    entitlements:
+      path: Config/SinewWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.grahamdeno.sinew]
+    info:
+      path: Config/SinewWidgets-Info.plist
+      properties:
+        CFBundleDisplayName: Sinew
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.grahamdeno.sinew.widgets
+        SKIP_INSTALL: YES
   SinewTests:
     type: bundle.unit-test
     platform: iOS

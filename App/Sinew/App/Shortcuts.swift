@@ -6,6 +6,8 @@ import SwiftUI
 final class QuickActions: ObservableObject {
     static let shared = QuickActions()
     @Published var recordStory = false
+    /// The person a widget prompt was about, if any; the new story is tagged with them.
+    var recordAbout: UUID?
 
     /// True when a sheet or other screen is already shown over the tabs.
     static var somethingPresented: Bool {
