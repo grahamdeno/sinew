@@ -169,7 +169,6 @@ struct FamilyInterviewView: View {
             Button(pushed ? "Done" : "See my tree") { dismiss() }.buttonStyle(PrimaryButtonStyle())
         }
         .padding(28)
-        .sensoryFeedback(.success, trigger: addedCount > 0)
     }
 
     // MARK: Questions

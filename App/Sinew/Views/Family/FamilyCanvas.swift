@@ -573,8 +573,9 @@ struct PersonBox: View {
                 Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(1)
             }
             if let years = years { Text(years).font(.caption2).foregroundStyle(Palette.muted) }
+            // Both, always: the relationship and the family line in words, so color is never the only sign.
             if let note { Tag(text: note, kind: .plum) }
-            else if person.side.isLine { SideTag(side: person.side) } // the line in words, not only color
+            if person.side.isLine { SideTag(side: person.side) }
         }
         .frame(width: width)
         .frame(minHeight: min(width, 120))
