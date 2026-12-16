@@ -12,6 +12,8 @@ final class AppState: ObservableObject {
     @Published var vault: VaultKeys?
     @Published var pendingInvite: Invite?
     @Published var banner: String?
+    /// A failed action, shown at the bottom in the error color with an icon (never Rosewood, never a family color).
+    @Published var errorBanner: String?
     /// The Keychain couldn't be read (for example, launched while the phone was locked). Nothing is created or
     /// replaced in this state.
     @Published private(set) var keysUnavailable = false
@@ -165,7 +167,7 @@ final class AppState: ObservableObject {
             return true
         case .contributor:
             let failure = await sync.suggest(payload, note: note)
-            if failure == nil && !quiet { banner = "Sent to the keeper for approval." }
+            if let failure { errorBanner = failure } else if !quiet { banner = "Sent to the keeper for approval." }
             return failure == nil
         case .viewer:
             return false

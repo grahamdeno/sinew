@@ -217,18 +217,45 @@ struct PeopleNames: View {
     }
 }
 
-/// A short note after a save or a sharing event, shown near the bottom of the screen.
+/// A short note after a save or a sharing event, shown near the bottom of the screen. Errors use the error color
+/// and an icon, so they never look like a confirmation.
 struct BannerView: View {
     let text: String
+    var isError = false
     var body: some View {
-        Text(text)
+        HStack(spacing: Space.s) {
+            if isError { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
+            Text(text)
+        }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18).padding(.vertical, 12)
-            .background(Palette.brandSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(isError ? Color(hex: 0xB3261E) : Palette.brandSurface,
+                        in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
             .padding(.horizontal, 20)
             .accessibilityAddTraits(.isStaticText)
+    }
+}
+
+/// "Done. Undo" for a few seconds, inside the screen where it happened (the banner layer never takes a touch).
+/// Used in place of an "Are you sure?" question for steps that can be put back.
+struct UndoBar: View {
+    let text: String
+    let onUndo: () -> Void
+    var body: some View {
+        HStack(spacing: Space.m) {
+            Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Undo", action: onUndo)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(Palette.antiqueGold)
+                .frame(minWidth: 64, minHeight: 44)
+        }
+        .padding(.leading, Space.l).padding(.trailing, Space.s)
+        .background(Palette.brandSurface, in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .onAppear { AccessibilityNotification.Announcement("\(text). Undo available.").post() }
     }
 }
 

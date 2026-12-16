@@ -7,8 +7,12 @@ struct InboxView: View {
     @EnvironmentObject private var sync: SyncEngine
     @Query(sort: \SuggestionItem.createdAt, order: .reverse) private var items: [SuggestionItem]
     @State private var approvingAll = false
+    /// A decline waits a few seconds with Undo before it is sent; only one at a time.
+    @State private var pendingDecline: SuggestionItem?
 
-    private var waiting: [SuggestionItem] { items.filter { $0.isIncoming && $0.status == .waiting } }
+    private var waiting: [SuggestionItem] {
+        items.filter { $0.isIncoming && $0.status == .waiting && $0.suggestionID != pendingDecline?.suggestionID }
+    }
     private var sent: [SuggestionItem] { items.filter { !$0.isIncoming } }
 
     /// New records from one relative (by their member ID, never by name). Removals, changes to existing records and
@@ -54,7 +58,7 @@ struct InboxView: View {
                         .buttonStyle(GoldButtonStyle())
                         .disabled(sync.isSyncing || approvingAll)
                     }
-                    ForEach(waiting) { SuggestionCard(item: $0) }
+                    ForEach(waiting) { item in SuggestionCard(item: item) { decline(item) } }
                 } else {
                     Text("What you've suggested to the keeper.").font(.subheadline).foregroundStyle(Palette.muted)
                     if sent.isEmpty { EmptyStateView(symbol: "paperplane", title: "Nothing sent yet", message: "Add a story, photo or detail and it comes here until the keeper approves it.") }
@@ -73,6 +77,32 @@ struct InboxView: View {
         }
         .screenBackground()
         .refreshable { await app.refreshSharing() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let item = pendingDecline {
+                UndoBar(text: "Declined \(item.authorName)'s \(item.payload?.kindLabel.lowercased() ?? "suggestion")") {
+                    pendingDecline = nil
+                }
+                .padding(.horizontal, Space.l).padding(.vertical, Space.s)
+                .task(id: item.suggestionID) {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled, pendingDecline?.suggestionID == item.suggestionID else { return }
+                    finishDecline()
+                }
+            }
+        }
+        // Leaving the Inbox sends a decline that is still waiting.
+        .onDisappear { finishDecline() }
+    }
+
+    private func decline(_ item: SuggestionItem) {
+        finishDecline()
+        pendingDecline = item
+    }
+
+    private func finishDecline() {
+        guard let item = pendingDecline else { return }
+        pendingDecline = nil
+        Task { if let failure = await sync.decline(item) { app.errorBanner = failure } }
     }
 }
 
@@ -93,6 +123,7 @@ struct SuggestionCard: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var sync: SyncEngine
     let item: SuggestionItem
+    var onDecline: (() -> Void)? = nil
     @State private var editing = false
 
     var body: some View {
@@ -121,7 +152,9 @@ struct SuggestionCard: View {
             }
             if !item.note.isEmpty { Text("“\(item.note)”").font(.subheadline).italic().foregroundStyle(Palette.muted) }
             HStack(spacing: 10) {
-                Button("Decline") { Task { await sync.decline(item) } }.buttonStyle(SecondaryButtonStyle())
+                Button("Decline") {
+                    if let onDecline { onDecline() } else { Task { await sync.decline(item) } }
+                }.buttonStyle(SecondaryButtonStyle())
                 if item.payload.map({ !$0.isDeletion }) == true { Button("Edit") { editing = true }.buttonStyle(SecondaryButtonStyle()) }
                 Button("Approve") { Task { await sync.approve(item) } }.buttonStyle(GoldButtonStyle())
             }

@@ -11,6 +11,8 @@ struct RelationshipsSection: View {
     @Query private var relationships: [Relationship]
     @State private var linking = false
     @State private var removing: RelationshipData?
+    /// The keeper's last removed link, offered back for a few seconds.
+    @State private var undoable: RelationshipData?
 
     private var links: [RelationshipData] {
         relationships.map(\.data).filter { $0.fromID == person.id || $0.toID == person.id }
@@ -34,7 +36,11 @@ struct RelationshipsSection: View {
                         Menu {
                             changeOptions(r)
                             Divider()
-                            Button("Remove this link", systemImage: "link.badge.minus", role: .destructive) { removing = r }
+                            Button("Remove this link", systemImage: "link.badge.minus", role: .destructive) {
+                                // The keeper's removal is undoable, so no question first. A contributor's removal is a
+                                // suggestion to the keeper and is confirmed as before.
+                                if app.isKeeper { remove(r) } else { removing = r }
+                            }
                         } label: {
                             Text("Change").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
                                 .frame(minWidth: 64, minHeight: 44).contentShape(Rectangle())
@@ -44,6 +50,13 @@ struct RelationshipsSection: View {
                 }
                 .padding(.vertical, 2)
                 .accessibilityElement(children: .contain)
+            }
+            if let r = undoable {
+                UndoBar(text: "Link with \(otherName(r)) removed") { restore(r) }
+                    .task(id: r.id) {
+                        try? await Task.sleep(for: .seconds(6))
+                        if !Task.isCancelled, undoable?.id == r.id { undoable = nil }
+                    }
             }
             if app.canEdit {
                 Button { linking = true } label: {
@@ -67,6 +80,20 @@ struct RelationshipsSection: View {
         } message: {
             Text("Both people stay in the tree. Only the link between them is removed.")
         }
+    }
+
+    private func remove(_ r: RelationshipData) {
+        Task {
+            if await app.commit(.deletion(type: .relationship, recordID: r.id.uuidString), quiet: true) { undoable = r }
+        }
+    }
+
+    /// Puts the link back as a new record (a fresh id, so it never reuses the id of a deleted record).
+    private func restore(_ r: RelationshipData) {
+        undoable = nil
+        var copy = r
+        copy.id = UUID()
+        Task { _ = await app.commit(.relationship(copy), quiet: true); app.banner = "Link put back." }
     }
 
     // MARK: Wording
