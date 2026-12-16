@@ -64,6 +64,8 @@ struct FamilyCanvas: View {
     let onAdd: (TreeSlot) -> Void
     let onOpen: (UUID) -> Void
     let onName: (PersonData) -> Void
+    /// Shared with the tree screen so a box can grow into the person's page (iOS zoom transition).
+    var zoomNamespace: Namespace.ID? = nil
 
     @ScaledMetric(relativeTo: .body) private var scaledWide: CGFloat = 112
     @ScaledMetric(relativeTo: .body) private var scaledNarrow: CGFloat = 96
@@ -166,6 +168,7 @@ struct FamilyCanvas: View {
                 // One tap on the person in the middle opens their page; there is no separate link to find.
                 PersonBox(person: focus, isFocus: true, label: you ? "You" : nil, width: wide,
                           portrait: portraits[focus.id], hint: "Opens their page") { onOpen(focus.id) }
+                    .zoomSource(focus.id, in: zoomNamespace)
                     .treeNode("p:\(focus.id)")
                     .treeNode("centre:\(focus.id)") // only the middle box, so centring waits for the new layout
                 ForEach(l.partners) { node($0, compact: false) }
@@ -189,6 +192,7 @@ struct FamilyCanvas: View {
         switch n.kind {
         case .person(let p, let note):
             PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id]) { tapped(p.id) }
+                .zoomSource(p.id, in: zoomNamespace)
                 .opacity(faded(p) ? 0.35 : 1)
                 .accessibilityValue(faded(p) ? "Outside the chosen family line" : "")
                 .modifier(SpringIn(active: fresh.contains(p.id) && !reduceMotion))
@@ -659,5 +663,12 @@ private struct SpringIn: ViewModifier {
         DispatchQueue.main.async {
             withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { scale = 1 }
         }
+    }
+}
+
+extension View {
+    /// Marks a person's box as where their page grows from. The system zoom turns into a fade with Reduce Motion.
+    @ViewBuilder func zoomSource(_ id: UUID, in ns: Namespace.ID?) -> some View {
+        if let ns { self.matchedTransitionSource(id: id, in: ns) } else { self }
     }
 }

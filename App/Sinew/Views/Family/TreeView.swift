@@ -15,6 +15,7 @@ struct TreeView: View {
     @State private var openID: UUID?
     @State private var showEveryone = false
     @State private var searchFirst = false
+    @Namespace private var zoom
     @Environment(\.dynamicTypeSize) private var typeSize
     /// At accessibility text sizes the Family tab is a list of generations; the drawn tree is one tap away.
     @State private var drawnAnyway = false
@@ -49,7 +50,8 @@ struct TreeView: View {
                              focusID: Binding(get: { focusID ?? rootID }, set: { focusID = $0 }),
                              onAdd: { slot in quickAdd = QuickAddTarget(anchor: slot.anchor, relation: slot.relation, options: slot.options) },
                              onOpen: { openID = $0 },
-                             onName: { naming = $0 })
+                             onName: { naming = $0 },
+                             zoomNamespace: zoom)
             } else {
                 ScrollView {
                     EmptyStateView(symbol: "tree", title: "Your tree starts here", message: "Add yourself, then parents and grandparents.",
@@ -107,7 +109,10 @@ struct TreeView: View {
             }
         }
         .navigationDestination(for: UUID.self) { PersonView(personID: $0) }
-        .navigationDestination(item: $openID) { PersonView(personID: $0) }
+        .navigationDestination(item: $openID) { id in
+            // The page grows out of the tapped box, and shrinks back into it on Back.
+            PersonView(personID: id).navigationTransition(.zoom(sourceID: id, in: zoom))
+        }
         .sheet(isPresented: $inviting) {
             // Invite means invite: once sharing is set up and the recovery code is saved, go straight to the invitation.
             if SyncEngine.isAvailable, app.link != nil, app.recoveryCodeSaved, !sync.needsReclaim() {
