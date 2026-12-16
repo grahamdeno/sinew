@@ -141,6 +141,12 @@ struct LinkExistingSheet: View {
     @State private var ended = false
     @State private var search = ""
 
+    init(person: PersonData, relation: AddRelation = .parent, otherID: UUID? = nil) {
+        self.person = person
+        _relation = State(initialValue: relation)
+        _otherID = State(initialValue: otherID)
+    }
+
     private var candidates: [Person] {
         let others = people.filter { $0.id != person.id }
         let q = search.trimmingCharacters(in: .whitespaces)

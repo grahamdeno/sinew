@@ -20,6 +20,25 @@ struct QuickAddSheet: View {
     @State private var note = ""
     @State private var saving = false
     @FocusState private var focused: UUID?
+    /// A typed name that matches someone already in the tree: link them instead of adding a second copy.
+    @State private var linkingMatch: MatchLink?
+    @State private var lastMatch: MatchLink?
+
+    struct MatchLink: Identifiable { let id = UUID(); let entryID: UUID; let personID: UUID }
+
+    /// People already in the tree whose name starts like the typed one, not already linked to the anchor.
+    private func matches(for entry: QuickEntry) -> [Person] {
+        let given = entry.givenName.trimmingCharacters(in: .whitespaces)
+        guard given.count >= 2 else { return [] }
+        let family = entry.familyName.trimmingCharacters(in: .whitespaces)
+        let linked = Set(graph.parents(of: anchor.id) + graph.children(of: anchor.id) + graph.partners(of: anchor.id))
+        return people.filter { p in
+            p.id != anchor.id && !linked.contains(p.id)
+                && p.givenName.range(of: given, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil
+                && (family.isEmpty || p.familyName.range(of: family, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil)
+        }
+        .prefix(3).map { $0 }
+    }
 
     private var builder: FamilyBuilder {
         FamilyBuilder(graph: FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data)),
@@ -34,6 +53,18 @@ struct QuickAddSheet: View {
         }
     }
     private var filled: [QuickPerson] { entries.map(\.person).filter { !$0.isEmpty } }
+
+    /// After a match was linked, its typed row goes; when nothing typed is left, the sheet closes.
+    private func dropLinkedEntries() {
+        guard let m = lastMatch else { return }
+        lastMatch = nil
+        let linked = Set(graph.parents(of: anchor.id) + graph.children(of: anchor.id) + graph.partners(of: anchor.id)
+                         + graph.siblings(of: anchor.id))
+        guard linked.contains(m.personID) else { return } // cancelled: keep what they typed
+        entries.removeAll { $0.id == m.entryID }
+        if entries.isEmpty { entries = [QuickEntry()] }
+        if filled.isEmpty { dismiss() }
+    }
 
     var body: some View {
         Form {
@@ -53,6 +84,21 @@ struct QuickAddSheet: View {
                                 .accessibilityLabel("Birth year")
                         }
                         Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
+                        ForEach(matches(for: entry)) { match in
+                            Button {
+                                let m = MatchLink(entryID: entry.id, personID: match.id)
+                                lastMatch = m
+                                linkingMatch = m
+                            } label: {
+                                Label("Already in the tree? Link \(match.fullName)\(match.lifespan.isEmpty ? "" : " (\(match.lifespan))")",
+                                      systemImage: "link")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Palette.mulberry)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     .padding(.vertical, 4)
                 }
@@ -124,6 +170,10 @@ struct QuickAddSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        }
+        .sheet(item: $linkingMatch, onDismiss: dropLinkedEntries) { m in
+            NavigationStack { LinkExistingSheet(person: anchor, relation: relation, otherID: m.personID) }
+                .presentationDetents([.medium, .large])
         }
         .bottomAction(app.role == .contributor ? "Suggest" : "Save",
                       disabled: filled.isEmpty || saving || maxEntries == 0) { Task { await save() } }
