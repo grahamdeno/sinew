@@ -38,6 +38,7 @@ struct StoryEditor: View {
                     Text("Write").tag(StoryKind.written)
                 }
                 .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: mode)
                 .listRowBackground(Color.clear)
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
@@ -132,6 +133,7 @@ struct StoryEditor: View {
         } message: {
             Text(originalAudio != nil ? "The saved recording stays until you save the new one." : "This recording will be discarded.")
         }
+        .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
         .confirmationDialog("Delete this story?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .story, recordID: draft.id.uuidString), note: note) { dismiss() } }

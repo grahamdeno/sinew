@@ -194,6 +194,7 @@ struct LinkExistingSheet: View {
                     ForEach(AddRelation.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: relation)
                 .listRowBackground(Color.clear)
             } header: { Text("\(person.givenName)'s …") }
             Section {

@@ -9,6 +9,7 @@ struct InboxView: View {
     @State private var approvingAll = false
     /// A decline waits a few seconds with Undo before it is sent; only one at a time.
     @State private var pendingDecline: SuggestionItem?
+    @State private var batchApproved = 0
 
     private var waiting: [SuggestionItem] {
         items.filter { $0.isIncoming && $0.status == .waiting && $0.suggestionID != pendingDecline?.suggestionID }
@@ -53,6 +54,7 @@ struct InboxView: View {
                             Task {
                                 for item in batch where item.status == .waiting { _ = await sync.approve(item) }
                                 approvingAll = false
+                                batchApproved += 1
                             }
                         }
                         .buttonStyle(GoldButtonStyle())
@@ -77,6 +79,7 @@ struct InboxView: View {
         }
         .screenBackground()
         .refreshable { await app.refreshSharing() }
+        .sensoryFeedback(.success, trigger: batchApproved)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let item = pendingDecline {
                 UndoBar(text: "Declined \(item.authorName)'s \(item.payload?.kindLabel.lowercased() ?? "suggestion")") {
@@ -126,6 +129,7 @@ struct SuggestionCard: View {
     let item: SuggestionItem
     var onDecline: (() -> Void)? = nil
     @State private var editing = false
+    @State private var approvedTick = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -164,11 +168,12 @@ struct SuggestionCard: View {
                     if let onDecline { onDecline() } else { Task { await sync.decline(item) } }
                 }.buttonStyle(SecondaryButtonStyle())
                 if item.payload.map({ !$0.isDeletion }) == true { Button("Edit") { editing = true }.buttonStyle(SecondaryButtonStyle()) }
-                Button("Approve") { Task { await sync.approve(item) } }.buttonStyle(GoldButtonStyle())
+                Button("Approve") { Task { if await sync.approve(item) == nil { approvedTick += 1 } } }.buttonStyle(GoldButtonStyle())
             }
             .disabled(sync.isSyncing)
         }
         .cardStyle()
+        .sensoryFeedback(.success, trigger: approvedTick)
         .sheet(isPresented: $editing) {
             if let p = item.payload { NavigationStack { SuggestionEditView(item: item, payload: p) } }
         }

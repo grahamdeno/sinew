@@ -25,6 +25,7 @@ struct MemoriesView: View {
                     Text("Photos").tag(Part.photos)
                 }
                 .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: part)
                 if part == .stories {
                     if stories.isEmpty {
                         EmptyStateView(symbol: "mic", title: "Every family has stories", message: "Tap Record a story below. A grandparent telling one is a fine place to start.")

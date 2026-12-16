@@ -321,6 +321,7 @@ struct DocumentEditor: View {
             // A new document's category follows its title until the person picks one.
             if isNew, !categoryTouched, let guess = Self.category(for: title) { draft.category = guess }
         }
+        .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
         .confirmationDialog("Delete this document?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .document, recordID: draft.id.uuidString), note: note) { dismiss() } }

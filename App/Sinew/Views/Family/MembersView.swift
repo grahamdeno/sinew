@@ -158,6 +158,7 @@ struct MembersView: View {
         } message: {
             Text("Your old iPhone will stop sharing with the family. Use this only if you no longer use it.")
         }
+        .sensoryFeedback(.warning, trigger: deleting) { _, shown in shown }
         .confirmationDialog("Delete the family from the server?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete from the server", role: .destructive) { Task { await sync.deleteFromServer() } }
         } message: {
@@ -230,6 +231,7 @@ struct InviteView: View {
                         Text("Can contribute").tag(Role.contributor)
                     }
                     .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: role)
                 } footer: {
                     if role == .contributor { Text("Anything they add waits in your Inbox until you approve it.") }
                 }
