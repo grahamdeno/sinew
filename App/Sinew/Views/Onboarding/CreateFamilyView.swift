@@ -53,6 +53,7 @@ struct RecoveryCodeView: View {
     let onDone: () -> Void
 
     @State private var kitURL: URL?
+    @State private var kitFailed = false
 
     var body: some View {
         ScrollView {
@@ -67,7 +68,10 @@ struct RecoveryCodeView: View {
                     .cardStyle(padding: 18)
                     .accessibilityLabel("Recovery code: \(code.map { String($0) }.joined(separator: " "))")
                 // A one-page sheet with the code in words and as a QR code, so a restore is one scan.
-                Button { kitURL = RecoveryKit.makeFile(code: code) } label: {
+                Button {
+                    kitURL = RecoveryKit.makeFile(code: code)
+                    kitFailed = kitURL == nil
+                } label: {
                     Label("Print or save a copy", systemImage: "printer").frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(SecondaryButtonStyle())
@@ -78,6 +82,10 @@ struct RecoveryCodeView: View {
         }
         .screenBackground()
         .navigationBarBackButtonHidden()
+        .onAppear { RecoveryKit.remove(RecoveryKit.fileURL) }
+        .alert("The recovery sheet couldn't be made", isPresented: $kitFailed) {} message: {
+            Text("Write the code down instead, exactly as shown.")
+        }
         .sheet(item: Binding(get: { kitURL.map(KitBox.init) }, set: { if $0 == nil { RecoveryKit.remove(kitURL); kitURL = nil } })) { box in
             ShareSheet(items: [box.url])
         }
@@ -102,12 +110,15 @@ enum RecoveryKit {
     /// The code from a scanned QR, or nil if it isn't a Sinew recovery sheet.
     static func code(fromScan text: String) -> String? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.uppercased().hasPrefix(prefix) else { return nil }
+        guard t.count <= 120, t.uppercased().hasPrefix(prefix) else { return nil }
         let code = String(t.dropFirst(prefix.count))
         return code.isEmpty ? nil : code
     }
 
+    static var fileURL: URL { FileManager.default.temporaryDirectory.appendingPathComponent("Sinew recovery sheet.pdf") }
+
     static func makeFile(code: String) -> URL? {
+        remove(fileURL) // a copy left behind if the app was closed while sharing
         let page = CGRect(x: 0, y: 0, width: 612, height: 792)
         let data = UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
             ctx.beginPage()
@@ -128,7 +139,7 @@ enum RecoveryKit {
             y = draw(code, .monospacedSystemFont(ofSize: 18, weight: .semibold), y: y)
             _ = draw("To restore: open Sinew, tap Restore from a backup, choose the backup file, then scan this sheet or type the code.", .systemFont(ofSize: 12), y: y + 6)
         }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Sinew recovery sheet.pdf")
+        let url = fileURL
         do { try data.write(to: url, options: [.atomic, .completeFileProtection]) } catch { return nil }
         return url
     }

@@ -9,6 +9,9 @@ struct JoinFamilyView: View {
     @State private var invite: Invite?
     @State private var name = ""
     @State private var scanning = false
+    /// The code as it came from a scan; once edited, the label goes back to "Scan".
+    @State private var scannedCode: String?
+    private var scanned: Bool { scannedCode != nil && scannedCode == code }
     @State private var error: String?
 
     var body: some View {
@@ -119,8 +122,8 @@ struct RestoreView: View {
             }
             Section {
                 Button { scanning = true } label: {
-                    Label(code.isEmpty ? "Scan the recovery sheet" : "Code filled in from the sheet",
-                          systemImage: code.isEmpty ? "qrcode.viewfinder" : "checkmark.circle.fill")
+                    Label(scanned ? "Code filled in from the sheet" : "Scan the recovery sheet",
+                          systemImage: scanned ? "checkmark.circle.fill" : "qrcode.viewfinder")
                 }
                 TextField("Or type or paste your recovery code", text: $code, axis: .vertical)
                     .font(.system(.body, design: .monospaced))
@@ -142,7 +145,7 @@ struct RestoreView: View {
             NavigationStack {
                 QRScannerView { text in
                     // Only a Sinew recovery sheet fills the code; anything else is ignored. The code stays on this iPhone.
-                    if let found = RecoveryKit.code(fromScan: text) { code = found; error = nil }
+                    if let found = RecoveryKit.code(fromScan: text) { code = found; scannedCode = found; error = nil }
                     else { error = "That QR code isn't a Sinew recovery sheet." }
                     scanning = false
                 }
