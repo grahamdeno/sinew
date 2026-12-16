@@ -15,7 +15,6 @@ enum BannerWindow {
         let host = UIHostingController(rootView: BannerLayer().environmentObject(app).environmentObject(app.lock))
         host.view.backgroundColor = .clear
         w.rootViewController = host
-        w.overrideUserInterfaceStyle = .light
         w.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
         w.isUserInteractionEnabled = false // never takes a touch
         w.isHidden = false
@@ -35,7 +34,19 @@ private struct BannerLayer: View {
     @EnvironmentObject private var lock: LockManager
     var body: some View {
         ZStack {
-            if let banner = app.banner, !lock.isLocked {
+            if let error = app.errorBanner, !lock.isLocked {
+                VStack {
+                    Spacer()
+                    BannerView(text: error, isError: true).padding(.bottom, 64)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: error) {
+                    AccessibilityNotification.Announcement("Problem: \(error)").post()
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled else { return }
+                    withAnimation { app.errorBanner = nil }
+                }
+            } else if let banner = app.banner, !lock.isLocked {
                 // Near the bottom, where the thumb and eyes already are, above the tab bar.
                 VStack {
                     Spacer()
@@ -53,5 +64,6 @@ private struct BannerLayer: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
         .animation(.default, value: app.banner)
+        .animation(.default, value: app.errorBanner)
     }
 }

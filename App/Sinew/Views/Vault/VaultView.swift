@@ -2,6 +2,7 @@ import PDFKit
 import PhotosUI
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 import VisionKit
 
 /// Screen 6: the documents vault. Scans become PDFs, sealed on this iPhone.
@@ -12,6 +13,8 @@ struct VaultView: View {
     @State private var scanning = false
     @State private var newDocument: DocumentData?
     @State private var category: DocumentCategory?
+    @State private var importingFile = false
+    @State private var photoItems: [PhotosPickerItem] = []
 
     var body: some View {
         ScrollView {
@@ -31,9 +34,18 @@ struct VaultView: View {
                             Spacer()
                         }
                         .padding(16)
-                        .background(Palette.plumNoir, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(Palette.brandSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     .disabled(!VNDocumentCameraViewController.isSupported)
+                    // Papers that are already on the phone: a PDF from Files, or photos of pages.
+                    HStack(spacing: Space.m) {
+                        Button { importingFile = true } label: { Label("From Files", systemImage: "folder") }
+                            .buttonStyle(SecondaryButtonStyle())
+                        PhotosPicker(selection: $photoItems, maxSelectionCount: 20, matching: .images) {
+                            Label("From Photos", systemImage: "photo.on.rectangle")
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                    }
                 }
                 SectionLabel(text: "Browse")
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
@@ -41,7 +53,7 @@ struct VaultView: View {
                         let count = documents.filter { $0.category == c }.count
                         Button { category = c } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                Image(systemName: c.symbol).foregroundStyle(Palette.mulberry)
+                                Image(systemName: c.symbol).foregroundStyle(Palette.mulberryInk)
                                 Text(c.label).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).multilineTextAlignment(.leading)
                                 Text("\(count) document\(count == 1 ? "" : "s")").font(.caption).foregroundStyle(Palette.muted)
                             }
@@ -69,6 +81,83 @@ struct VaultView: View {
         }
         .sheet(item: $newDocument) { d in NavigationStack { DocumentEditor(draft: d, isNew: true) } }
         .navigationDestination(item: $category) { c in DocumentList(category: c) }
+        .fileImporter(isPresented: $importingFile, allowedContentTypes: [.pdf, .image]) { result in
+            guard case .success(let url) = result else { return }
+            importFile(url)
+        }
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            Task {
+                var datas: [Data] = []
+                for item in items { if let data = try? await item.loadTransferable(type: Data.self) { datas.append(data) } }
+                photoItems = []
+                let loaded = datas
+                let made = await Task.detached(priority: .userInitiated) {
+                    VaultView.pdf(from: loaded.compactMap { UIImage(data: $0).map(VaultView.downscaled) })
+                }.value
+                seal(made)
+            }
+        }
+    }
+
+    /// A PDF is kept as it is; an image becomes a one-page PDF. Either way it is sealed like a scan.
+    private func importFile(_ url: URL) {
+        Task {
+            // Read and convert off the main thread; the result comes back here to be sealed.
+            let outcome: Result<(data: Data, pages: Int), ImportProblem> = await Task.detached(priority: .userInitiated) {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= VaultView.maxBytes else {
+                    return .failure(.tooLarge)
+                }
+                guard let data = try? Data(contentsOf: url) else { return .failure(.unreadable) }
+                if let pdf = PDFDocument(data: data), pdf.pageCount > 0 { return .success((data, pdf.pageCount)) }
+                if let image = UIImage(data: data), let made = VaultView.pdf(from: [VaultView.downscaled(image)]) {
+                    return .success(made)
+                }
+                return .failure(.notPDFOrPicture)
+            }.value
+            switch outcome {
+            case .success(let made): seal(made)
+            case .failure(.tooLarge): app.errorBanner = "That file is too large (50 MB at most)."
+            case .failure(.unreadable): app.errorBanner = "That file couldn't be opened."
+            case .failure(.notPDFOrPicture): app.errorBanner = "That file isn't a PDF or a picture."
+            }
+        }
+    }
+
+    enum ImportProblem: Error { case tooLarge, unreadable, notPDFOrPicture }
+    nonisolated static let maxBytes = 50_000_000
+
+    /// Pictures become pages at most 2,000 pixels on the long edge, so 20 photos stay a sensible size.
+    nonisolated static func downscaled(_ image: UIImage) -> UIImage {
+        let longEdge = max(image.size.width, image.size.height) * image.scale
+        guard longEdge > 2000 else { return image }
+        let factor = 2000 / longEdge
+        let size = CGSize(width: image.size.width * image.scale * factor, height: image.size.height * image.scale * factor)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+    }
+
+    private func seal(_ made: (data: Data, pages: Int)?) {
+        if let made, made.data.count > VaultView.maxBytes {
+            app.errorBanner = "Those pages are too large together (50 MB at most). Try fewer at a time."
+            return
+        }
+        guard let made, made.pages > 0, let id = try? AttachmentStore.shared.save(made.data) else {
+            app.errorBanner = "Those pages couldn't be added."
+            return
+        }
+        newDocument = DocumentData(attachmentID: id, pageCount: made.pages)
+    }
+
+    /// One page per picture, in the order chosen.
+    nonisolated static func pdf(from images: [UIImage]) -> (data: Data, pages: Int)? {
+        let pdf = PDFDocument()
+        for image in images { if let page = PDFPage(image: image) { pdf.insert(page, at: pdf.pageCount) } }
+        guard pdf.pageCount > 0, let data = pdf.dataRepresentation() else { return nil }
+        return (data, pdf.pageCount)
     }
 }
 
@@ -82,7 +171,7 @@ struct DocumentList: View {
         ScrollView {
             VStack(spacing: 10) {
                 let list = documents.filter { $0.category == category }
-                if list.isEmpty { EmptyStateView(symbol: category.symbol, title: "Nothing here yet", message: "Scanned documents in this category appear here.") }
+                if list.isEmpty { EmptyStateView(symbol: category.symbol, title: "Nothing here yet", message: "Documents in this category appear here.") }
                 ForEach(list) { DocumentRow(document: $0) }
             }
             .padding(20)
@@ -101,10 +190,10 @@ struct DocumentRow: View {
     var body: some View {
         Button { viewing = true } label: {
             HStack(spacing: 12) {
-                Image(systemName: document.category.symbol).font(.title3).foregroundStyle(Palette.mulberry)
+                Image(systemName: document.category.symbol).font(.title3).foregroundStyle(Palette.mulberryInk)
                     .frame(width: 40, height: 40).background(Palette.plumTint, in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(document.title.isEmpty ? "\(document.category.label) document" : document.title).font(.headline).foregroundStyle(Palette.ink)
+                    Text(document.title.isEmpty ? "\(document.category.label) document\(document.yearLabel.isEmpty ? "" : ", \(document.yearLabel)")" : document.title).font(.headline).foregroundStyle(Palette.ink)
                     Text([document.category.label, document.yearLabel].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(Palette.muted)
                 }
@@ -189,9 +278,19 @@ struct DocumentEditor: View {
         Form {
             Section("Document") {
                 TextField("Title, for example Birth certificate", text: $draft.title)
-                Picker("Category", selection: Binding(get: { draft.category }, set: { draft.category = $0; categoryTouched = true })) {
-                    ForEach(DocumentCategory.allCases) { Text($0.label).tag($0) }
+                // The guessed kind is already selected; any other kind is one tap.
+                VStack(alignment: .leading, spacing: Space.s) {
+                    Text("Kind").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
+                    FlowLayout(spacing: Space.s) {
+                        ForEach(DocumentCategory.allCases) { c in
+                            ChoiceChip(text: c.label, isOn: draft.category == c) {
+                                draft.category = c
+                                categoryTouched = true
+                            }
+                        }
+                    }
                 }
+                .padding(.vertical, Space.xs)
                 TextField("Year", text: $draft.yearLabel)
                 NavigationLink { PeoplePicker(selection: $draft.personIDs) } label: {
                     LabeledContent("About", value: draft.personIDs.isEmpty ? "Choose" : "\(draft.personIDs.count) people")
@@ -222,6 +321,7 @@ struct DocumentEditor: View {
             // A new document's category follows its title until the person picks one.
             if isNew, !categoryTouched, let guess = Self.category(for: title) { draft.category = guess }
         }
+        .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
         .confirmationDialog("Delete this document?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .document, recordID: draft.id.uuidString), note: note) { dismiss() } }

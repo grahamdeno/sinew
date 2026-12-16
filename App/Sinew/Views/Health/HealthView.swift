@@ -19,27 +19,45 @@ struct HealthView: View {
         return HealthPatterns.find(for: root, graph: graph, conditions: conditions.map(\.data))
     }
     private var coreAndChildren: [Person] { people.filter { $0.side == .core } }
+    private var rootName: String {
+        guard let root else { return "" }
+        return root == app.keeperPersonID ? "You" : (people.first { $0.id == root }?.fullName ?? "")
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ScreenTitle(text: "Family health")
-                Text(coreAndChildren.count > 1 ? "Patterns for" : "What runs in the family").font(.subheadline).foregroundStyle(Palette.muted)
                 if coreAndChildren.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
+                    // One control that always shows whose patterns these are, however big the family.
+                    Menu {
+                        Picker("Patterns for", selection: Binding(get: { root }, set: { rootID = $0 })) {
                             ForEach(coreAndChildren) { p in
-                                Button { rootID = p.id } label: { Text(p.givenName).frame(minWidth: 44, minHeight: 44) }
-                                    .buttonStyle(.bordered)
-                                    .tint(p.id == root ? Palette.mulberry : Palette.muted)
-                                    .accessibilityAddTraits(p.id == root ? .isSelected : [])
+                                Text(p.id == app.keeperPersonID ? "You" : p.fullName).tag(UUID?.some(p.id))
                             }
                         }
+                    } label: {
+                        HStack(spacing: Space.s) {
+                            Text("Patterns for:").foregroundStyle(Palette.muted)
+                            Text(rootName).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                            Spacer()
+                            Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(Palette.mulberryInk)
+                        }
+                        .padding(.horizontal, Space.l)
+                        .frame(maxWidth: .infinity, minHeight: ButtonMetrics.height)
+                        .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).stroke(Palette.divider))
                     }
+                    .accessibilityLabel("Patterns for \(rootName)")
+                    .accessibilityHint("Choose whose patterns to show")
+                } else {
+                    Text("What runs in the family").font(.subheadline).foregroundStyle(Palette.muted)
                 }
                 if patterns.isEmpty {
                     EmptyStateView(symbol: "heart.text.square", title: "No patterns yet",
-                                   message: "When two or more blood relatives share a kind of condition, it shows here.")
+                                   message: "When two or more blood relatives share a kind of condition, it shows here.",
+                                   actionTitle: conditions.isEmpty && app.canEdit && !people.isEmpty ? "Add the first health entry" : nil,
+                                   actionSymbol: "plus") { adding = true }
                 } else {
                     Text("\(patterns.count) pattern\(patterns.count == 1 ? "" : "s") across \(Set(patterns.flatMap(\.relativeIDs)).count) relatives' records")
                         .font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.plumNoir)
@@ -121,7 +139,7 @@ struct PatternCard: View {
                     if let p = people.first(where: { $0.id == id }) {
                         VStack(spacing: 2) {
                             InitialBadge(person: p.data, size: 32)
-                            Text(p.givenName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(1)
+                            Text(p.givenName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(2)
                         }
                     }
                 }
@@ -228,6 +246,7 @@ struct ConditionEditor: View {
         .bottomAction(needsConsent ? (app.role == .contributor ? "They agreed, suggest" : "They agreed, save")
                                    : (app.role == .contributor ? "Suggest" : "Save"),
                       disabled: draft.name.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } }
+        .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
         .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .condition, recordID: draft.id.uuidString), note: note) { dismiss() } }

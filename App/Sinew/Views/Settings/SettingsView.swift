@@ -11,6 +11,10 @@ struct SettingsView: View {
     @State private var backupAfterCode = false
     @State private var confirmErase = false
     @State private var loaded = false
+    /// When the last backup file was saved or sent somewhere, and how many items it held (this iPhone only).
+    @AppStorage("lastBackupAt") private var lastBackupAt: Double = 0
+    @AppStorage("lastBackupItems") private var lastBackupItems: Int = 0
+    @State private var pendingBackupItems = 0
 
     var body: some View {
         Form {
@@ -33,6 +37,8 @@ struct SettingsView: View {
                         .submitLabel(.done)
                         .onSubmit { saveFamilyName() }
                     NavigationLink("Family lines (\(app.lines.count))") { FamilyLinesView() }
+                    // Moved here from the tree's + menu: the tree's dashed boxes are the everyday way to add.
+                    NavigationLink("Build my tree with questions") { FamilyInterviewView(pushed: true) }
                 }
                 Section { NavigationLink("Family sharing") { MembersView() } }
             } else if let link = app.link {
@@ -51,6 +57,7 @@ struct SettingsView: View {
                         RecoveryCodeView(code: app.vault?.recoveryCode ?? "") { app.recoveryCodeSaved = true }
                     }
                 }
+                backupStatus
                 Button("Back up now") {
                     // The backup opens only with the recovery code, so it is saved first.
                     if app.isKeeper && !app.recoveryCodeSaved { savingCode = true } else { makeBackup() }
@@ -88,6 +95,7 @@ struct SettingsView: View {
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { savingCode = false } } }
             }
         }
+        .sensoryFeedback(.warning, trigger: confirmErase) { _, shown in shown }
         .confirmationDialog(app.isKeeper ? "Erase everything?" : "Leave this family?", isPresented: $confirmErase, titleVisibility: .visible) {
             Button(app.isKeeper ? "Erase" : "Leave", role: .destructive) { app.eraseAll() }
         } message: {
@@ -95,7 +103,12 @@ struct SettingsView: View {
                               : "Your copy of the family record is removed from this iPhone.")
         }
         .sheet(item: Binding(get: { exportURL.map(ShareBox.init) }, set: { if $0 == nil { cleanUp() } })) { box in
-            ShareSheet(items: [box.url])
+            ShareSheet(items: [box.url]) { completed in
+                if completed {
+                    lastBackupAt = Date.now.timeIntervalSince1970
+                    lastBackupItems = pendingBackupItems
+                }
+            }
         }
     }
 
@@ -109,7 +122,31 @@ struct SettingsView: View {
         guard let vault = app.vault, let data = try? BackupService.make(store: app.store, vault: vault) else { return }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(BackupService.suggestedFileName)
         try? data.write(to: url, options: [.atomic, .completeFileProtection])
+        pendingBackupItems = app.store.allPayloads().count
         exportURL = url
+    }
+
+    /// One glance: when the last backup was, and how much it held. Plain words after a week, no badge.
+    @ViewBuilder private var backupStatus: some View {
+        if lastBackupAt > 0 {
+            let date = Date(timeIntervalSince1970: lastBackupAt)
+            let old = Date.now.timeIntervalSince(date) > 7 * 24 * 3600
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Backed up \(date.formatted(.relative(presentation: .named)))")
+                        .foregroundStyle(Palette.ink)
+                    Text(old ? "It's been over a week. A fresh copy keeps recent additions safe."
+                             : "\(lastBackupItems) items · an encrypted file you keep")
+                        .font(.footnote).foregroundStyle(Palette.muted)
+                }
+            } icon: {
+                Image(systemName: old ? "clock.arrow.circlepath" : "checkmark.circle.fill")
+                    .foregroundStyle(old ? Palette.goldInk : Palette.sageInk)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Label("Not backed up yet", systemImage: "externaldrive.badge.questionmark").foregroundStyle(Palette.muted)
+        }
     }
 
     private func cleanUp() {
@@ -141,7 +178,7 @@ struct PassDownView: View {
                     Button("Make the family book") { confirmBook = true }.buttonStyle(GoldButtonStyle())
                 }
                 .padding(18)
-                .background(Palette.plumNoir, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(Palette.brandSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
                 SectionLabel(text: "Recovery kit")
                 VStack(alignment: .leading, spacing: 10) {

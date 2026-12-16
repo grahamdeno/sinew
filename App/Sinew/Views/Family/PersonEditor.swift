@@ -78,6 +78,7 @@ struct PersonEditor: View {
         }
         .bottomAction(app.role == .contributor ? "Suggest" : "Save",
                       disabled: draft.givenName.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } }
+        .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
         .confirmationDialog("Remove this person?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await remove() } }
         } message: { Text("Their connections and health entries are removed too.") }

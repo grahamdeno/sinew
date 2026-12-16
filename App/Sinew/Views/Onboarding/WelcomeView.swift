@@ -30,7 +30,7 @@ struct WelcomeView: View {
                         Button("Start your family record") { path.append(.create) }.buttonStyle(PrimaryButtonStyle())
                         Button("I have an invitation") { path.append(.join) }.buttonStyle(SecondaryButtonStyle())
                         Button { path.append(.restore) } label: {
-                            Text("Restore from a backup").font(.subheadline).foregroundStyle(Palette.mulberry)
+                            Text("Restore from a backup").font(.subheadline).foregroundStyle(Palette.mulberryInk)
                                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                         }
                     }
@@ -50,7 +50,7 @@ struct WelcomeView: View {
 
     private func point(_ symbol: String, _ title: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(Palette.mulberry).frame(width: 28)
+            Image(systemName: symbol).font(.title3).foregroundStyle(Palette.mulberryInk).frame(width: 28)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline).foregroundStyle(Palette.ink)

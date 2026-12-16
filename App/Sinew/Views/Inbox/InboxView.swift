@@ -7,8 +7,13 @@ struct InboxView: View {
     @EnvironmentObject private var sync: SyncEngine
     @Query(sort: \SuggestionItem.createdAt, order: .reverse) private var items: [SuggestionItem]
     @State private var approvingAll = false
+    /// A decline waits a few seconds with Undo before it is sent; only one at a time.
+    @State private var pendingDecline: SuggestionItem?
+    @State private var batchApproved = 0
 
-    private var waiting: [SuggestionItem] { items.filter { $0.isIncoming && $0.status == .waiting } }
+    private var waiting: [SuggestionItem] {
+        items.filter { $0.isIncoming && $0.status == .waiting && $0.suggestionID != pendingDecline?.suggestionID }
+    }
     private var sent: [SuggestionItem] { items.filter { !$0.isIncoming } }
 
     /// New records from one relative (by their member ID, never by name). Removals, changes to existing records and
@@ -47,14 +52,18 @@ struct InboxView: View {
                         Button("Approve all \(batch.count) new from \(batch.first?.authorName ?? "this relative")", systemImage: "checkmark.circle") {
                             approvingAll = true
                             Task {
-                                for item in batch where item.status == .waiting { _ = await sync.approve(item) }
+                                var approved = 0
+                                for item in batch where item.status == .waiting { if await sync.approve(item) == nil { approved += 1 } }
                                 approvingAll = false
+                                if approved > 0 { batchApproved += 1 }
                             }
                         }
                         .buttonStyle(GoldButtonStyle())
                         .disabled(sync.isSyncing || approvingAll)
                     }
-                    ForEach(waiting) { SuggestionCard(item: $0) }
+                    ForEach(waiting) { item in
+                        SuggestionCard(item: item, onDecline: { decline(item) }, onApproved: { batchApproved += 1 })
+                    }
                 } else {
                     Text("What you've suggested to the keeper.").font(.subheadline).foregroundStyle(Palette.muted)
                     if sent.isEmpty { EmptyStateView(symbol: "paperplane", title: "Nothing sent yet", message: "Add a story, photo or detail and it comes here until the keeper approves it.") }
@@ -73,6 +82,34 @@ struct InboxView: View {
         }
         .screenBackground()
         .refreshable { await app.refreshSharing() }
+        .sensoryFeedback(.success, trigger: batchApproved)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let item = pendingDecline {
+                UndoBar(text: "Declined \(item.authorName)'s \(item.payload?.kindLabel.lowercased() ?? "suggestion")") {
+                    pendingDecline = nil
+                }
+                .padding(.horizontal, Space.l).padding(.vertical, Space.s)
+                .task(id: item.suggestionID) {
+                    guard !UndoBar.needsMoreTime else { return } // sent when they leave the Inbox
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled, pendingDecline?.suggestionID == item.suggestionID else { return }
+                    finishDecline()
+                }
+            }
+        }
+        // Leaving the Inbox sends a decline that is still waiting.
+        .onDisappear { finishDecline() }
+    }
+
+    private func decline(_ item: SuggestionItem) {
+        finishDecline()
+        pendingDecline = item
+    }
+
+    private func finishDecline() {
+        guard let item = pendingDecline else { return }
+        pendingDecline = nil
+        Task { if let failure = await sync.decline(item) { app.errorBanner = failure } }
     }
 }
 
@@ -93,7 +130,10 @@ struct SuggestionCard: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var sync: SyncEngine
     let item: SuggestionItem
+    var onDecline: (() -> Void)? = nil
     @State private var editing = false
+    /// Called after a successful approval; the Inbox plays the haptic, since this card leaves the list.
+    var onApproved: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -106,7 +146,14 @@ struct SuggestionCard: View {
                 // What the suggestion changes, against what this phone holds now (CR-08).
                 let old = sync.existing(for: p)
                 let verb = p.isDeletion ? "Remove " : old == nil ? "New " : "Change "
-                HStack { Tag(text: verb + (old ?? p).kindLabel.lowercased(), kind: .gold); Spacer() }
+                // Which family line it joins, in words, so approving is one informed tap.
+                let scope = app.store.policy.scope(for: SuggestionMerge.merge(p, over: old))
+                let line = app.lines.first { $0.id.rawValue == scope.rawValue }
+                HStack {
+                    Tag(text: verb + (old ?? p).kindLabel.lowercased(), kind: .gold)
+                    if let line, !p.isDeletion { Tag(text: line.name, kind: .line(line.colorIndex)) }
+                    Spacer()
+                }
                 Text(p.isDeletion ? (old?.summary ?? "An item that's already gone") : p.summary)
                     .font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.ink)
                 if p.isDeletion, case .person? = old {
@@ -116,14 +163,16 @@ struct SuggestionCard: View {
                 }
                 if !p.isDeletion {
                     detail(p)
-                    AudienceLabel(scope: app.store.policy.scope(for: SuggestionMerge.merge(p, over: old)))
+                    AudienceLabel(scope: scope)
                 }
             }
             if !item.note.isEmpty { Text("“\(item.note)”").font(.subheadline).italic().foregroundStyle(Palette.muted) }
             HStack(spacing: 10) {
-                Button("Decline") { Task { await sync.decline(item) } }.buttonStyle(SecondaryButtonStyle())
+                Button("Decline") {
+                    if let onDecline { onDecline() } else { Task { await sync.decline(item) } }
+                }.buttonStyle(SecondaryButtonStyle())
                 if item.payload.map({ !$0.isDeletion }) == true { Button("Edit") { editing = true }.buttonStyle(SecondaryButtonStyle()) }
-                Button("Approve") { Task { await sync.approve(item) } }.buttonStyle(GoldButtonStyle())
+                Button("Approve") { Task { if await sync.approve(item) == nil { onApproved?() } } }.buttonStyle(GoldButtonStyle())
             }
             .disabled(sync.isSyncing)
         }

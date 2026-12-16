@@ -7,6 +7,8 @@ import SwiftUI
 struct FamilyInterviewView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
+    /// Opened from Settings (pushed) rather than as a sheet: the back button replaces Close.
+    var pushed = false
     @Query private var storedPeople: [Person]
     @Query private var storedRelationships: [Relationship]
 
@@ -14,6 +16,8 @@ struct FamilyInterviewView: View {
     @State private var people: [PersonData] = []
     @State private var relationships: [RelationshipData] = []
     @State private var loaded = false
+    /// The number of questions when the interview opened, so "of N" never shrinks partway through.
+    @State private var totalSteps = 0
     @State private var stepIndex = 0
     @State private var entries: [QuickEntry] = [QuickEntry()]
     @State private var parentSides: [Side] = [.sideA, .sideB]
@@ -56,7 +60,9 @@ struct FamilyInterviewView: View {
         .navigationTitle("Build your tree")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button(current == nil ? "Close" : "Finish later") { dismiss() } }
+            if !pushed {
+                ToolbarItem(placement: .cancellationAction) { Button(current == nil ? "Close" : "Finish later") { dismiss() } }
+            }
         }
         .onAppear {
             guard !loaded else { return }
@@ -64,6 +70,7 @@ struct FamilyInterviewView: View {
             relationships = storedRelationships.map(\.data)
             loaded = true
             resetEntries()
+            totalSteps = steps.count
         }
     }
 
@@ -73,6 +80,13 @@ struct FamilyInterviewView: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
+                    // How far there is to go, so the interview is a finite task.
+                    let total = max(totalSteps, steps.count, 1)
+                    let position = min(total - (steps.count - stepIndex) + 1, total)
+                    Text("Question \(position) of \(total)").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
+                    ProgressView(value: Double(position), total: Double(total))
+                        .tint(Palette.mulberryInk)
+                        .accessibilityHidden(true)
                     Text(question(step, anchor: anchor)).font(Typeface.serif(26, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
                     Text(hint(step, anchor: anchor)).font(.subheadline).foregroundStyle(Palette.muted)
                     let known = alreadyRecorded(step, anchor: anchor)
@@ -91,9 +105,9 @@ struct FamilyInterviewView: View {
                             .focused($focused, equals: entry.id)
                             .submitLabel(.next)
                             .onSubmit { addRowIfNeeded(step, after: entry.id) }
-                        HStack {
+                        AdaptiveRow {
                             TextField("Last name", text: $entry.familyName)
-                            TextField("Born", text: $entry.birthYear).keyboardType(.numberPad).frame(minWidth: 64, maxWidth: 110)
+                            TextField("Born", text: $entry.birthYear).keyboardType(.numberPad).frame(minWidth: 64, maxWidth: 140)
                                 .accessibilityLabel("Birth year")
                         }
                         Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
@@ -119,20 +133,40 @@ struct FamilyInterviewView: View {
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(saving)
                 .listRowBackground(Color.clear)
+                if addedCount > 0 && stepIndex + 1 < steps.count && !entries.contains(where: { !$0.person.isEmpty }) {
+                    // Stop with what is already in; the rest can be done later from Settings.
+                    Button("Stop here, \(addedCount) \(addedCount == 1 ? "person" : "people") added") { stepIndex = steps.count }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(saving)
+                        .listRowBackground(Color.clear)
+                }
             }
         }
         .scrollContentBackground(.hidden)
         .id(stepIndex)
     }
 
+    /// A calm finish that says what was made: people, generations and family lines. No confetti.
     private var finished: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "tree").font(.system(size: 44)).foregroundStyle(Palette.mulberry).accessibilityHidden(true)
-            Text("Your tree is started").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
-            Text(addedCount == 0 ? "Nothing new was added. You can run this again any time from the Family tab."
-                 : "\(addedCount) \(addedCount == 1 ? "person" : "people") added and linked. To keep going, open anyone in the tree and use + Parent, + Partner, + Child or + Sibling.")
-                .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
-            Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle())
+        let all = storedPeople.map(\.data)
+        let graph = FamilyGraph(people: all, relationships: storedRelationships.map(\.data))
+        let generations = root.map { Set(graph.generations(from: $0.id).values.filter { $0 != 99 }).count } ?? 1
+        let lines = Set(all.filter { $0.side.isLine }.map(\.side)).count
+        return VStack(spacing: Space.l) {
+            Image(systemName: "tree.fill").font(.system(size: 48)).foregroundStyle(Palette.sageInk).accessibilityHidden(true)
+            Text(addedCount == 0 ? "Nothing new this time" : "Your tree has \(all.count) \(all.count == 1 ? "person" : "people")")
+                .font(TypeRamp.title).foregroundStyle(Palette.plumNoir).multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            if addedCount == 0 {
+                Text("You can run this again any time from Settings.")
+                    .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
+            } else {
+                Text("\(generations) \(generations == 1 ? "generation" : "generations")\(lines > 0 ? ", \(lines) family \(lines == 1 ? "line" : "lines")" : "")")
+                    .font(.headline).foregroundStyle(Palette.muted)
+                Text("Tap anyone in the tree to add their family or record a story about them.")
+                    .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
+            }
+            Button(pushed ? "Done" : "See my tree") { dismiss() }.buttonStyle(PrimaryButtonStyle())
         }
         .padding(28)
     }

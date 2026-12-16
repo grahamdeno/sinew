@@ -51,7 +51,7 @@ private extension View {
 /// The family tree, drawn: portraits in boxes joined by lines, centred on one person. Grandparents and parents sit
 /// above, brothers and sisters to the left, partners to the right, children below grouped by their other parent.
 /// Every missing relative is an empty dashed box: tap it, type a name, and the person is added already linked.
-/// Tap anyone to centre the tree on them. Pinch or use the zoom buttons; drag to move around.
+/// Tap anyone to centre the tree on them. Pinch to zoom (zoom steps are accessibility actions); drag to move around.
 struct FamilyCanvas: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -64,6 +64,8 @@ struct FamilyCanvas: View {
     let onAdd: (TreeSlot) -> Void
     let onOpen: (UUID) -> Void
     let onName: (PersonData) -> Void
+    /// Shared with the tree screen so a box can grow into the person's page (iOS zoom transition).
+    var zoomNamespace: Namespace.ID? = nil
 
     @ScaledMetric(relativeTo: .body) private var scaledWide: CGFloat = 112
     @ScaledMetric(relativeTo: .body) private var scaledNarrow: CGFloat = 96
@@ -84,6 +86,17 @@ struct FamilyCanvas: View {
     private var builder: FamilyBuilder { FamilyBuilder(graph: graph, rootID: app.isKeeper ? rootID : nil, lines: app.lines) }
     private var focus: PersonData? { graph.people[focusID] ?? graph.people[rootID] }
     private func person(_ id: UUID) -> PersonData? { graph.people[id] }
+    /// A family line picked from the chips above the tree; people outside it fade (their tags still say which line).
+    @State private var lineFilter: Side?
+    /// People already drawn, and those just added, which spring into place once.
+    @State private var seen: Set<UUID> = []
+    @State private var fresh: Set<UUID> = []
+
+    private func faded(_ p: PersonData) -> Bool {
+        guard let lineFilter else { return false }
+        return p.side != lineFilter && p.side != .core
+    }
+
     private var isRootFocus: Bool { (focus?.id ?? rootID) == rootID }
     private var you: Bool { isRootFocus && app.isKeeper }
 
@@ -102,8 +115,8 @@ struct FamilyCanvas: View {
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
                     .scaleEffect(scale, anchor: .topLeading)
                     .frame(width: natural.width * scale, height: natural.height * scale, alignment: .topLeading)
-                    // A tree smaller than the screen sits in the middle.
-                    .frame(minWidth: viewport.width, minHeight: viewport.height, alignment: .top)
+                    // A tree smaller than the screen sits in the middle, across and down.
+                    .frame(minWidth: viewport.width, minHeight: viewport.height, alignment: .center)
             }
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGSize.self) { $0.containerSize } action: { _, size in viewport = size }
@@ -113,8 +126,31 @@ struct FamilyCanvas: View {
                     .onEnded { v in zoom = min(max(zoom * v.magnification, 0.6), 1.8) }
             )
             .overlay(alignment: .topLeading) { topBar }
-            .overlay(alignment: .topTrailing) { zoomControls }
+            .overlay(alignment: .topTrailing) { centreButton }
+            // Pinch to zoom; the same steps are actions for VoiceOver and Switch Control, without buttons on screen.
+            .accessibilityAction(named: "Zoom in") { zoom = min(zoom * 1.25, 1.8) }
+            .accessibilityAction(named: "Zoom out") { zoom = max(zoom / 1.25, 0.6) }
             .onChange(of: focusID) { pendingCentre = true }
+            .onAppear { seen = Set(people.map(\.id)) }
+            .onChange(of: people.map(\.id)) { _, ids in
+                fresh = Set(ids).subtracting(seen)
+                seen.formUnion(ids)
+                // Someone added next to the person in the middle: settle once on them after the new layout is placed.
+                // People arriving from a sync elsewhere in the tree don't move the view.
+                let near = Set(graph.parents(of: focusID) + graph.children(of: focusID) + graph.partners(of: focusID)
+                               + graph.siblings(of: focusID))
+                if !fresh.isDisjoint(with: near) {
+                    pendingCentre = true
+                    // If the middle box didn't move, nothing consumes the flag; clear it so it can't fire later.
+                    Task { try? await Task.sleep(for: .seconds(1)); pendingCentre = false }
+                }
+                // Spring once: clear before the tree next rebuilds, so nobody springs in again.
+                if !fresh.isEmpty { Task { try? await Task.sleep(for: .seconds(0.8)); fresh = [] } }
+            }
+            // A chosen line that is gone, or chips that are hidden, never leave people faded.
+            .onChange(of: app.lines) { _, lines in
+                if let f = lineFilter, !lines.contains(where: { $0.id == f }) { lineFilter = nil }
+            }
             // Centre once the new layout has placed the person (rects come from the current layout).
             .onChange(of: rects["centre:\(focus.id)"]) { if pendingCentre { centre(animated: true) } }
             .onChange(of: viewport) { if pendingCentre { centre(animated: false) } }
@@ -141,6 +177,7 @@ struct FamilyCanvas: View {
                 // One tap on the person in the middle opens their page; there is no separate link to find.
                 PersonBox(person: focus, isFocus: true, label: you ? "You" : nil, width: wide,
                           portrait: portraits[focus.id], hint: "Opens their page") { onOpen(focus.id) }
+                    .zoomSource(focus.id, in: zoomNamespace)
                     .treeNode("p:\(focus.id)")
                     .treeNode("centre:\(focus.id)") // only the middle box, so centring waits for the new layout
                 ForEach(l.partners) { node($0, compact: false) }
@@ -164,6 +201,10 @@ struct FamilyCanvas: View {
         switch n.kind {
         case .person(let p, let note):
             PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id]) { tapped(p.id) }
+                .zoomSource(p.id, in: zoomNamespace)
+                .opacity(faded(p) ? 0.35 : 1)
+                .accessibilityValue(faded(p) ? "Outside the chosen family line" : "")
+                .modifier(SpringIn(active: fresh.contains(p.id) && !reduceMotion))
                 .contextMenu { Button("Open \(p.givenName)'s page", systemImage: "person.text.rectangle") { onOpen(p.id) } }
                 .accessibilityAction(named: "Open their page") { onOpen(p.id) }
                 .treeNode(n.key)
@@ -183,7 +224,7 @@ struct FamilyCanvas: View {
             if !isRootFocus {
                 Button { focusID = rootID } label: {
                     Label(app.isKeeper ? "Back to you" : "Back to the start", systemImage: "arrow.uturn.backward")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
                         .padding(.horizontal, 12).frame(minHeight: 44)
                         .background(Palette.card, in: Capsule())
                         .overlay(Capsule().stroke(Palette.divider))
@@ -191,31 +232,65 @@ struct FamilyCanvas: View {
                 .buttonStyle(.plain)
             } else if app.canEdit && people.count < 4 {
                 // A first-week hint only; once the tree has a few people it gets out of the way.
-                Text("Tap + to add family. Tap anyone to move to them, tap again to open.")
+                Text("Tap a dashed box to add family. Tap anyone to move to them, tap again to open.")
                     .font(.caption).foregroundStyle(Palette.ink)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Palette.card.opacity(0.95), in: Capsule())
             }
+            lineChips
         }
         .padding(12)
     }
 
-    private var zoomControls: some View {
-        VStack(spacing: 0) {
-            zoomButton("plus.magnifyingglass", "Zoom in") { zoom = min(zoom * 1.25, 1.8) }
-            Divider().frame(width: 30)
-            zoomButton("minus.magnifyingglass", "Zoom out") { zoom = max(zoom / 1.25, 0.6) }
-            Divider().frame(width: 30)
-            zoomButton("scope", "Centre on \(focus?.givenName ?? "them")") { zoom = 1; centre(animated: true) }
+    /// Each family line with how many people are on it. Tap one to fade everyone outside it; tap again to clear.
+    @ViewBuilder private var lineChips: some View {
+        let counts = Dictionary(grouping: people.filter { $0.side.isLine }, by: \.side).mapValues(\.count)
+        let lines = app.lines.filter { (counts[$0.id] ?? 0) > 0 }
+        if lines.count <= 1, lineFilter != nil {
+            Color.clear.frame(width: 0, height: 0).onAppear { lineFilter = nil }
         }
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Palette.divider))
-        .padding(12)
+        if lines.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Space.s) {
+                    ForEach(lines) { line in
+                        let on = lineFilter == line.id
+                        let colors = Palette.line(line.colorIndex)
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { lineFilter = on ? nil : line.id }
+                        } label: {
+                            HStack(spacing: Space.xs) {
+                                if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).accessibilityHidden(true) }
+                                Text("\(SideTag.shortName(line.name)) · \(counts[line.id] ?? 0)")
+                            }
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(colors.ink)
+                            .padding(.horizontal, Space.m)
+                            .frame(minHeight: 44)
+                            .background(colors.tint, in: Capsule())
+                            .overlay(Capsule().stroke(on ? colors.ink : .clear, lineWidth: 1.5))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(line.name), \(counts[line.id] ?? 0) people")
+                        .accessibilityHint(on ? "Shows everyone again" : "Fades people outside this line")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+            .frame(maxWidth: 280)
+        }
+    }
+
+    /// One control on the tree: put the person in the middle back in the middle, at normal size.
+    private var centreButton: some View {
+        zoomButton("scope", "Centre on \(focus?.givenName ?? "them")") { zoom = 1; centre(animated: true) }
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).stroke(Palette.divider))
+            .padding(Space.m)
     }
 
     private func zoomButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Palette.mulberry)
+            Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -231,9 +306,14 @@ struct FamilyCanvas: View {
         // The person actually in the middle (the start person when the chosen one no longer exists).
         guard let r = rects["centre:\(focus?.id ?? rootID)"], viewport != .zero else { return }
         pendingCentre = false
-        // When the scaled tree is narrower than the screen it is centred, so offset by that margin.
+        // When the scaled tree is smaller than the screen it is centred, so offset by those margins.
         let marginX = max((viewport.width - natural.width * scale) / 2, 0)
-        let x = max(r.midX * scale + marginX - viewport.width / 2, 0), y = max(r.midY * scale - viewport.height / 2, 0)
+        // Never ask for a spot past the end of the content; the scroll view would bounce back (the "pull-back").
+        let maxX = max(natural.width * scale + 2 * marginX - viewport.width, 0)
+        let marginY = max((viewport.height - natural.height * scale) / 2, 0)
+        let maxY = max(natural.height * scale + 2 * marginY - viewport.height, 0)
+        let x = min(max(r.midX * scale + marginX - viewport.width / 2, 0), maxX)
+        let y = min(max(r.midY * scale + marginY - viewport.height / 2, 0), maxY)
         if animated && !reduceMotion { withAnimation { position.scrollTo(point: CGPoint(x: x, y: y)) } }
         else { position.scrollTo(point: CGPoint(x: x, y: y)) }
     }
@@ -504,11 +584,13 @@ struct PersonBox: View {
                 .font(Typeface.serif(compact ? 15 : 17, relativeTo: .headline)).foregroundStyle(Palette.ink)
                 .lineLimit(2).multilineTextAlignment(.center)
             if !person.familyName.isEmpty && label == nil {
-                Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(1)
+                Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(2)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
             if let years = years { Text(years).font(.caption2).foregroundStyle(Palette.muted) }
+            // Both, always: the relationship and the family line in words, so color is never the only sign.
             if let note { Tag(text: note, kind: .plum) }
-            else if person.side.isLine { SideTag(side: person.side) } // the line in words, not only color
+            if person.side.isLine { SideTag(side: person.side) }
         }
         .frame(width: width)
         .frame(minHeight: min(width, 120))
@@ -557,8 +639,8 @@ struct EmptyBox: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(Palette.mulberry).accessibilityHidden(true)
-                Text(title).font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(Palette.mulberryInk).accessibilityHidden(true)
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
                     .multilineTextAlignment(.center).lineLimit(3)
                 if !detail.isEmpty { Text(detail).font(.caption2).foregroundStyle(Palette.muted).multilineTextAlignment(.center) }
             }
@@ -567,10 +649,42 @@ struct EmptyBox: View {
             .padding(6)
             .background(Palette.plumTint.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Palette.mulberry, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                .stroke(Palette.mulberryInk, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(detail.isEmpty ? title : "\(title), \(detail)")
+    }
+}
+
+/// A person who was just added grows out of the spot where the dashed box was, once. Off with Reduce Motion.
+private struct SpringIn: ViewModifier {
+    let active: Bool
+    @State private var scale: CGFloat
+
+    init(active: Bool) {
+        self.active = active
+        _scale = State(initialValue: active ? 0.6 : 1)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(scale)
+            .onAppear { if active { pop() } }
+            .onChange(of: active) { _, on in if on { pop() } }
+    }
+
+    private func pop() {
+        scale = 0.6
+        DispatchQueue.main.async {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { scale = 1 }
+        }
+    }
+}
+
+extension View {
+    /// Marks a person's box as where their page grows from. The system zoom turns into a fade with Reduce Motion.
+    @ViewBuilder func zoomSource(_ id: UUID, in ns: Namespace.ID?) -> some View {
+        if let ns { self.matchedTransitionSource(id: id, in: ns) } else { self }
     }
 }

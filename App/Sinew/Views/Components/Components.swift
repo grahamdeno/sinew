@@ -34,18 +34,31 @@ struct AudienceLabel: View {
     }
 }
 
+/// An empty screen or section: what goes here, and (where there is one) the button that fills it.
 struct EmptyStateView: View {
     let symbol: String
     let title: String
     let message: String
+    var actionTitle: String? = nil
+    var actionSymbol: String? = nil
+    var action: (() -> Void)? = nil
+
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Space.m) {
             Image(systemName: symbol).font(.system(size: 36)).foregroundStyle(Palette.orchidMist)
                 .accessibilityHidden(true)
-            Text(title).font(Typeface.serif(22, relativeTo: .title2)).foregroundStyle(Palette.plumNoir)
+            Text(title).font(TypeRamp.heading).foregroundStyle(Palette.plumNoir)
+                .multilineTextAlignment(.center)
             Text(message).font(.subheadline).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+            if let actionTitle, let action {
+                Button(action: action) {
+                    if let actionSymbol { Label(actionTitle, systemImage: actionSymbol) } else { Text(actionTitle) }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.top, Space.s)
+            }
         }
-        .padding(32)
+        .padding(Space.xxl)
         .frame(maxWidth: .infinity)
     }
 }
@@ -96,10 +109,10 @@ struct QRCodeView: View {
         }
     }
 
-    static func make(_ text: String) -> UIImage? {
+    static func make(_ text: String, correction: String = "M") -> UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
-        filter.correctionLevel = "M"
+        filter.correctionLevel = correction
         guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
               let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
         return UIImage(cgImage: cg)
@@ -160,8 +173,13 @@ struct QRScannerView: UIViewControllerRepresentable {
 
 struct ShareSheet: UIViewControllerRepresentable {
     let items: [Any]
+    /// Called when the sheet closes: true if the item was saved or sent somewhere.
+    var onComplete: ((Bool) -> Void)? = nil
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let c = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        // Copying isn't keeping a copy anywhere, so it doesn't count as saved or sent.
+        c.completionWithItemsHandler = { type, completed, _, _ in onComplete?(completed && type != .copyToPasteboard) }
+        return c
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
@@ -182,7 +200,7 @@ struct PeoplePicker: View {
                     Text(p.fullName).foregroundStyle(Palette.ink)
                     SideTag(side: p.side)
                     Spacer()
-                    if selection.contains(p.id) { Image(systemName: "checkmark").foregroundStyle(Palette.mulberry) }
+                    if selection.contains(p.id) { Image(systemName: "checkmark").foregroundStyle(Palette.mulberryInk) }
                 }
             }
             .accessibilityAddTraits(selection.contains(p.id) ? .isSelected : [])
@@ -204,18 +222,49 @@ struct PeopleNames: View {
     }
 }
 
-/// A short note after a save or a sharing event, shown near the bottom of the screen.
+/// A short note after a save or a sharing event, shown near the bottom of the screen. Errors use the error color
+/// and an icon, so they never look like a confirmation.
 struct BannerView: View {
     let text: String
+    var isError = false
     var body: some View {
-        Text(text)
+        HStack(spacing: Space.s) {
+            if isError { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
+            Text(text)
+        }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18).padding(.vertical, 12)
-            .background(Palette.plumNoir, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(isError ? Palette.errorSurface : Palette.brandSurface,
+                        in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
             .padding(.horizontal, 20)
             .accessibilityAddTraits(.isStaticText)
+    }
+}
+
+/// "Done. Undo" for a few seconds, inside the screen where it happened (the banner layer never takes a touch).
+/// Used in place of an "Are you sure?" question for steps that can be put back.
+struct UndoBar: View {
+    let text: String
+    let onUndo: () -> Void
+
+    /// People using VoiceOver or Switch Control need longer than a few seconds to reach Undo.
+    static var needsMoreTime: Bool { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
+
+    var body: some View {
+        HStack(spacing: Space.m) {
+            Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Undo", action: onUndo)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(Palette.antiqueGold)
+                .frame(minWidth: 64, minHeight: 44)
+        }
+        .padding(.leading, Space.l).padding(.trailing, Space.s)
+        .background(Palette.brandSurface, in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .onAppear { AccessibilityNotification.Announcement("\(text). Undo available.").post() }
     }
 }
 
@@ -244,4 +293,78 @@ struct AccountButton: ViewModifier {
 
 extension View {
     func accountButton() -> some View { modifier(AccountButton()) }
+}
+
+/// One choice among a few, shown as a pill. The chosen one is filled and carries a check, so color isn't the only sign.
+struct ChoiceChip: View {
+    let text: String
+    let isOn: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.xs) {
+                if isOn { Image(systemName: "checkmark").font(.caption.weight(.bold)).accessibilityHidden(true) }
+                Text(text)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(isOn ? Color.white : Palette.ink)
+            .padding(.horizontal, Space.m)
+            .frame(minHeight: 44)
+            .background(isOn ? Palette.mulberry : Palette.plumTint, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// Lays children out left to right, wrapping onto new lines, so chips never clip at large text sizes.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if x > 0 && x + size.width > width { y += rowHeight + spacing; x = 0; rowHeight = 0 }
+            x += size.width + spacing
+            widest = max(widest, x - spacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            if x > bounds.minX && x + size.width > bounds.maxX { y += rowHeight + spacing; x = bounds.minX; rowHeight = 0 }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+/// Test-only screens (the sharing ID that locks the test server) show in TestFlight and Xcode builds, never in the
+/// App Store release.
+enum BuildInfo {
+    static let isTestBuild: Bool = {
+        #if DEBUG
+        return true
+        #else
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }()
+}
+
+/// Side by side normally; stacked at accessibility text sizes, so fields and labels never squeeze or clip.
+struct AdaptiveRow<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.s))
+                                                  : AnyLayout(HStackLayout(spacing: Space.s))
+        layout { content() }
+    }
 }

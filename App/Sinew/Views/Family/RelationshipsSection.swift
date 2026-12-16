@@ -11,6 +11,8 @@ struct RelationshipsSection: View {
     @Query private var relationships: [Relationship]
     @State private var linking = false
     @State private var removing: RelationshipData?
+    /// The keeper's last removed link, offered back for a few seconds.
+    @State private var undoable: RelationshipData?
 
     private var links: [RelationshipData] {
         relationships.map(\.data).filter { $0.fromID == person.id || $0.toID == person.id }
@@ -34,9 +36,13 @@ struct RelationshipsSection: View {
                         Menu {
                             changeOptions(r)
                             Divider()
-                            Button("Remove this link", systemImage: "link.badge.minus", role: .destructive) { removing = r }
+                            Button("Remove this link", systemImage: "link.badge.minus", role: .destructive) {
+                                // The keeper's removal is undoable, so no question first. A contributor's removal is a
+                                // suggestion to the keeper and is confirmed as before.
+                                if app.isKeeper { remove(r) } else { removing = r }
+                            }
                         } label: {
-                            Text("Change").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                            Text("Change").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
                                 .frame(minWidth: 64, minHeight: 44).contentShape(Rectangle())
                         }
                         .accessibilityLabel("Change link with \(otherName(r))")
@@ -45,10 +51,19 @@ struct RelationshipsSection: View {
                 .padding(.vertical, 2)
                 .accessibilityElement(children: .contain)
             }
+            if let r = undoable {
+                UndoBar(text: "Link with \(otherName(r)) removed") { restore(r) }
+                    .task(id: r.id) {
+                        // With VoiceOver or Switch Control the bar stays until it is used or the screen is left.
+                        guard !UndoBar.needsMoreTime else { return }
+                        try? await Task.sleep(for: .seconds(6))
+                        if !Task.isCancelled, undoable?.id == r.id { undoable = nil }
+                    }
+            }
             if app.canEdit {
                 Button { linking = true } label: {
                     Label("Link to someone in the tree", systemImage: "link.badge.plus")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -67,6 +82,20 @@ struct RelationshipsSection: View {
         } message: {
             Text("Both people stay in the tree. Only the link between them is removed.")
         }
+    }
+
+    private func remove(_ r: RelationshipData) {
+        Task {
+            if await app.commit(.deletion(type: .relationship, recordID: r.id.uuidString), quiet: true) { undoable = r }
+        }
+    }
+
+    /// Puts the link back as a new record (a fresh id, so it never reuses the id of a deleted record).
+    private func restore(_ r: RelationshipData) {
+        undoable = nil
+        var copy = r
+        copy.id = UUID()
+        Task { if await app.commit(.relationship(copy), quiet: true) { app.banner = "Link put back." } }
     }
 
     // MARK: Wording
@@ -140,6 +169,17 @@ struct LinkExistingSheet: View {
     @State private var qualifier: RelationshipQualifier = .biological
     @State private var ended = false
     @State private var search = ""
+    @State private var parentName = ""
+
+    /// Called after the link (or the contributor's suggestion of it) was saved.
+    var onLinked: (() -> Void)? = nil
+
+    init(person: PersonData, relation: AddRelation = .parent, otherID: UUID? = nil, onLinked: (() -> Void)? = nil) {
+        self.person = person
+        self.onLinked = onLinked
+        _relation = State(initialValue: relation)
+        _otherID = State(initialValue: otherID)
+    }
 
     private var candidates: [Person] {
         let others = people.filter { $0.id != person.id }
@@ -155,6 +195,7 @@ struct LinkExistingSheet: View {
                     ForEach(AddRelation.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: relation)
                 .listRowBackground(Color.clear)
             } header: { Text("\(person.givenName)'s …") }
             Section {
@@ -164,7 +205,7 @@ struct LinkExistingSheet: View {
                         HStack {
                             Text(p.fullName).foregroundStyle(Palette.ink)
                             Spacer()
-                            if otherID == p.id { Image(systemName: "checkmark").foregroundStyle(Palette.mulberry) }
+                            if otherID == p.id { Image(systemName: "checkmark").foregroundStyle(Palette.mulberryInk) }
                         }
                         .frame(minHeight: 44).contentShape(Rectangle())
                     }
@@ -176,6 +217,11 @@ struct LinkExistingSheet: View {
                     Toggle("Former or late partner", isOn: $ended).tint(Palette.mulberry)
                 } else if relation != .sibling {
                     Picker("How they're related", selection: $qualifier) { ForEach(RelationshipQualifier.allCases) { Text($0.label).tag($0) } }
+                } else if needsParent {
+                    // Brothers and sisters are linked through a parent, and neither has one yet: add one right here.
+                    Text("Brothers and sisters are linked through a parent. Add their parent now, and both are linked.")
+                        .font(.footnote).foregroundStyle(Palette.muted)
+                    TextField("Their parent's first name", text: $parentName).textInputAutocapitalization(.words)
                 } else {
                     Text("Brothers and sisters are linked through their parents, so \(person.givenName) gets the same parents.")
                         .font(.footnote).foregroundStyle(Palette.muted)
@@ -189,7 +235,18 @@ struct LinkExistingSheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         }
-        .bottomAction(linkTitle, disabled: otherID == nil) { Task { await link() } }
+        .bottomAction(needsParent ? "Add their parent" : linkTitle,
+                      disabled: otherID == nil || (needsParent && parentName.trimmingCharacters(in: .whitespaces).isEmpty)) {
+            Task { await link() }
+        }
+    }
+
+    /// Linking two people as brother or sister when neither has a parent recorded.
+    private var needsParent: Bool {
+        // Keeper only: a contributor's three suggestions could be approved apart, leaving links to nobody.
+        guard app.isKeeper, relation == .sibling, let other = otherID else { return false }
+        let graph = FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data))
+        return graph.familyParents(of: other).isEmpty && graph.familyParents(of: person.id).isEmpty
     }
 
     private var linkTitle: String {
@@ -209,9 +266,18 @@ struct LinkExistingSheet: View {
             // Brothers and sisters share parents. Copy them only to whichever of the two has none recorded, so
             // nobody ends up with more than two parents.
             let theirs = graph.familyParents(of: other), mine = graph.familyParents(of: person.id)
-            if theirs.isEmpty && mine.isEmpty {
+            if theirs.isEmpty && mine.isEmpty && !app.isKeeper {
                 app.banner = "Add a parent to either of them first, then link them as brother or sister."
                 return
+            } else if theirs.isEmpty && mine.isEmpty {
+                let first = parentName.trimmingCharacters(in: .whitespaces)
+                guard !first.isEmpty else { return }
+                // Kept as private as either child; no last name guessed (it often differs).
+                let otherPrivate = people.first { $0.id == other }?.data.isPrivate ?? false
+                let parent = PersonData(givenName: first, side: person.side, isPrivate: person.isPrivate || otherPrivate)
+                payloads = [.person(parent),
+                            .relationship(RelationshipData(fromID: parent.id, toID: person.id, kind: .parent)),
+                            .relationship(RelationshipData(fromID: parent.id, toID: other, kind: .parent))]
             } else if mine.isEmpty {
                 for p in theirs { payloads.append(.relationship(RelationshipData(fromID: p, toID: person.id, kind: .parent))) }
             } else if theirs.isEmpty {
@@ -233,6 +299,7 @@ struct LinkExistingSheet: View {
         if await app.commitAll(payloads) {
             let name = people.first { $0.id == other }?.givenName ?? "them"
             app.banner = "\(person.givenName) linked to \(name)."
+            onLinked?()
             dismiss()
         }
     }

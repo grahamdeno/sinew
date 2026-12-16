@@ -12,6 +12,8 @@ final class AppState: ObservableObject {
     @Published var vault: VaultKeys?
     @Published var pendingInvite: Invite?
     @Published var banner: String?
+    /// A failed action, shown at the bottom in the error color with an icon (never Rosewood, never a family color).
+    @Published var errorBanner: String?
     /// The Keychain couldn't be read (for example, launched while the phone was locked). Nothing is created or
     /// replaced in this state.
     @Published private(set) var keysUnavailable = false
@@ -126,7 +128,7 @@ final class AppState: ObservableObject {
     /// Opens the guided family interview; set once a new family is started.
     @Published var showInterview = false
 
-    /// Opens the recovery code screen (after the first relatives are added, from Settings, or before inviting).
+    /// Opens the recovery code screen (from Settings, or before inviting or backing up; never straight after setup).
     @Published var showRecoveryCode = false
 
     /// Whether the keeper has confirmed saving the recovery code. Kept on this iPhone only.
@@ -165,7 +167,7 @@ final class AppState: ObservableObject {
             return true
         case .contributor:
             let failure = await sync.suggest(payload, note: note)
-            if failure == nil && !quiet { banner = "Sent to the keeper for approval." }
+            if let failure { errorBanner = failure } else if !quiet { banner = "Sent to the keeper for approval." }
             return failure == nil
         case .viewer:
             return false
@@ -231,6 +233,8 @@ final class AppState: ObservableObject {
         sync.vault = nil
         recoveryCodeSaved = false
         UserDefaults.standard.removeObject(forKey: "retiredLines")
+        UserDefaults.standard.removeObject(forKey: "lastBackupAt")
+        UserDefaults.standard.removeObject(forKey: "lastBackupItems")
         objectWillChange.send()
     }
 }

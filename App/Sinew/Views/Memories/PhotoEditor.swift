@@ -74,6 +74,7 @@ struct PhotoEditor: View {
             Button("Discard photos", role: .destructive) { discardRemaining(); dismiss() }
             Button("Add them without details") { Task { await saveRest() } }
         }
+        .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
         .confirmationDialog("Delete this photo?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .photo, recordID: queue[index].id.uuidString), note: note) { dismiss() } }

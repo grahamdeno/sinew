@@ -38,6 +38,7 @@ struct StoryEditor: View {
                     Text("Write").tag(StoryKind.written)
                 }
                 .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: mode)
                 .listRowBackground(Color.clear)
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
@@ -132,6 +133,7 @@ struct StoryEditor: View {
         } message: {
             Text(originalAudio != nil ? "The saved recording stays until you save the new one." : "This recording will be discarded.")
         }
+        .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
         .confirmationDialog("Delete this story?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .story, recordID: draft.id.uuidString), note: note) { dismiss() } }
@@ -181,11 +183,11 @@ struct StoryEditor: View {
         } label: {
             VStack(spacing: 6) {
                 ZStack {
-                    Circle().stroke(Palette.mulberry, lineWidth: 4).frame(width: 76, height: 76)
+                    Circle().stroke(Palette.mulberryInk, lineWidth: 4).frame(width: 76, height: 76)
                     if recorder.isRecording {
-                        RoundedRectangle(cornerRadius: 6).fill(Palette.mulberry).frame(width: 28, height: 28)
+                        RoundedRectangle(cornerRadius: 6).fill(Palette.mulberryInk).frame(width: 28, height: 28)
                     } else {
-                        Circle().fill(Palette.mulberry).frame(width: 60, height: 60)
+                        Circle().fill(Palette.mulberryInk).frame(width: 60, height: 60)
                     }
                 }
                 Text(recorder.isRecording ? "Tap to stop" : "Tap to record")

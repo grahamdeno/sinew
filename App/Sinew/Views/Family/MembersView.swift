@@ -14,7 +14,11 @@ struct MembersView: View {
     @State private var inviteAfterCode = false
 
     /// The keeper's sharing ID, so the family server can be set to accept only this iPhone during testing (SR-08).
-    private var sharingIDSection: some View {
+    @ViewBuilder private var sharingIDSection: some View {
+        if BuildInfo.isTestBuild { sharingIDContent }
+    }
+
+    private var sharingIDContent: some View {
         Section {
             Text(app.identity.signPub.sha256.hex).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
         } header: { Text("This iPhone's sharing ID") } footer: {
@@ -25,7 +29,7 @@ struct MembersView: View {
     var body: some View {
         Form {
             if !SyncEngine.isAvailable {
-                Section { Text("Family sharing isn't switched on in this test build yet. Everything stays on this iPhone.") }
+                Section { Text("Everything stays on this iPhone.") }
                 sharingIDSection
             } else if app.link == nil {
                 Section {
@@ -158,6 +162,7 @@ struct MembersView: View {
         } message: {
             Text("Your old iPhone will stop sharing with the family. Use this only if you no longer use it.")
         }
+        .sensoryFeedback(.warning, trigger: deleting) { _, shown in shown }
         .confirmationDialog("Delete the family from the server?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete from the server", role: .destructive) { Task { await sync.deleteFromServer() } }
         } message: {
@@ -186,6 +191,23 @@ struct InviteView: View {
     @State private var invite: Invite?
     @State private var candidates: [SyncEngine.JoinCandidate] = []
     @State private var error: String?
+    /// Set when the invite starts from a person's page.
+    private let presetPersonID: UUID?
+
+    init(personID: UUID? = nil) {
+        presetPersonID = personID
+        _personID = State(initialValue: personID)
+    }
+
+    /// Turns on the chosen person's own family line, and turns off a line that only an earlier choice turned on.
+    private func applyAutoLine(for id: UUID?) {
+        if let auto = autoLine { shared.remove(auto); autoLine = nil }
+        if let side = people.first(where: { $0.id == id })?.side, app.lines.contains(where: { $0.id == side }),
+           !shared.contains(side) {
+            shared.insert(side)
+            autoLine = side
+        }
+    }
 
     var body: some View {
         Form {
@@ -213,13 +235,14 @@ struct InviteView: View {
                         Text("Can contribute").tag(Role.contributor)
                     }
                     .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: role)
                 } footer: {
                     if role == .contributor { Text("Anything they add waits in your Inbox until you approve it.") }
                 }
             } else if let invite {
                 Section {
                     QRCodeView(text: invite.url.absoluteString)
-                        .frame(maxWidth: 260, maxHeight: 260).frame(maxWidth: .infinity).padding(.vertical)
+                        .frame(minWidth: 220, maxWidth: 300, minHeight: 220, maxHeight: 300).frame(maxWidth: .infinity).padding(.vertical)
                     Text("They open Sinew on their iPhone, tap I have an invitation, and scan this code. It works once and expires in 24 hours.")
                         .font(.subheadline).foregroundStyle(Palette.muted)
                     Label("Key shared in person", systemImage: "person.2.wave.2").foregroundStyle(Palette.sageInk)
@@ -240,7 +263,7 @@ struct InviteView: View {
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
-        .navigationTitle("Invite a relative")
+        .navigationTitle(people.first { $0.id == presetPersonID }.map { "Invite \($0.givenName)" } ?? "Invite a relative")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -257,16 +280,10 @@ struct InviteView: View {
                 .background(.bar)
             }
         }
-        .onChange(of: personID) { _, id in
-            // The person's own family line is the likely choice; it stays a toggle they can change. A line turned on
-            // only because of an earlier choice of person is turned off again, so a mistaken pick shares nothing.
-            if let auto = autoLine { shared.remove(auto); autoLine = nil }
-            if let side = people.first(where: { $0.id == id })?.side, app.lines.contains(where: { $0.id == side }),
-               !shared.contains(side) {
-                shared.insert(side)
-                autoLine = side
-            }
-        }
+        // The person's own family line is the likely choice; it stays a toggle they can change. A line turned on
+        // only because of an earlier choice of person is turned off again, so a mistaken pick shares nothing.
+        .onChange(of: personID) { _, id in applyAutoLine(for: id) }
+        .onAppear { if presetPersonID != nil && autoLine == nil && shared.isEmpty { applyAutoLine(for: presetPersonID) } }
         .task(id: invite?.inviteID) {
             guard let invite else { return }
             while !Task.isCancelled {
