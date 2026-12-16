@@ -7,7 +7,6 @@ struct SettingsView: View {
     @EnvironmentObject private var sync: SyncEngine
     @State private var familyName = ""
     @State private var exportURL: URL?
-    @State private var confirmExport = false
     @State private var savingCode = false
     @State private var backupAfterCode = false
     @State private var confirmErase = false
@@ -15,12 +14,24 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                // The app's promise, first in Settings rather than buried in a list.
+                NavigationLink { PassDownView() } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Pass it down").font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.plumNoir)
+                            Text("The family book, and what an heir needs").font(.subheadline).foregroundStyle(Palette.muted)
+                        }
+                    } icon: { Image(systemName: "book.closed.fill").foregroundStyle(Palette.goldInk) }
+                    .padding(.vertical, 4)
+                }
+            }
             if app.isKeeper {
                 Section("Family") {
+                    // Saved when they press Return or leave Settings; no separate Save button.
                     TextField("Family name", text: $familyName)
-                    Button("Save family name") {
-                        Task { _ = await app.commit(.settings(SettingsData(familyName: familyName))) }
-                    }
+                        .submitLabel(.done)
+                        .onSubmit { saveFamilyName() }
                     NavigationLink("Family lines (\(app.lines.count))") { FamilyLinesView() }
                 }
                 Section { NavigationLink("Family sharing") { MembersView() } }
@@ -35,18 +46,17 @@ struct SettingsView: View {
                 Toggle("Lock with \(lock.biometryName)", isOn: $lock.lockEnabled).tint(Palette.mulberry)
             } footer: { Text("Sinew locks whenever you leave it.") }
             Section {
-                NavigationLink("Pass it down") { PassDownView() }
                 if app.isKeeper {
                     NavigationLink(app.recoveryCodeSaved ? "Show recovery code" : "Save your recovery code") {
                         RecoveryCodeView(code: app.vault?.recoveryCode ?? "") { app.recoveryCodeSaved = true }
                     }
                 }
-                Button("Save an encrypted backup") {
+                Button("Back up now") {
                     // The backup opens only with the recovery code, so it is saved first.
-                    if app.isKeeper && !app.recoveryCodeSaved { savingCode = true } else { confirmExport = true }
+                    if app.isKeeper && !app.recoveryCodeSaved { savingCode = true } else { makeBackup() }
                 }
             } header: { Text("Keep it safe") } footer: {
-                Text("The backup opens only with your recovery code. Keep a copy somewhere other than this iPhone, such as Files or a USB drive.")
+                Text("The backup file stays encrypted; only your recovery code opens it. Keep a copy somewhere other than this iPhone, such as Files or a USB drive.")
             }
             Section("About") {
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
@@ -66,9 +76,10 @@ struct SettingsView: View {
             let s = app.settingsData
             familyName = s.familyName
         }
+        .onDisappear { saveFamilyName() }
         .sheet(isPresented: $savingCode, onDismiss: {
             // Ask about the backup only once the code sheet has gone, so the question isn't lost.
-            if backupAfterCode { backupAfterCode = false; confirmExport = true }
+            if backupAfterCode { backupAfterCode = false; makeBackup() }
         }) {
             NavigationStack {
                 RecoveryCodeView(code: app.vault?.recoveryCode ?? "") {
@@ -77,10 +88,6 @@ struct SettingsView: View {
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { savingCode = false } } }
             }
         }
-        .alert("Save an encrypted backup?", isPresented: $confirmExport) {
-            Button("Save") { makeBackup() }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("The file stays encrypted. Only your recovery code opens it.") }
         .confirmationDialog(app.isKeeper ? "Erase everything?" : "Leave this family?", isPresented: $confirmErase, titleVisibility: .visible) {
             Button(app.isKeeper ? "Erase" : "Leave", role: .destructive) { app.eraseAll() }
         } message: {
@@ -90,6 +97,12 @@ struct SettingsView: View {
         .sheet(item: Binding(get: { exportURL.map(ShareBox.init) }, set: { if $0 == nil { cleanUp() } })) { box in
             ShareSheet(items: [box.url])
         }
+    }
+
+    private func saveFamilyName() {
+        let name = familyName.trimmingCharacters(in: .whitespaces)
+        guard app.isKeeper, !name.isEmpty, name != app.settingsData.familyName else { return }
+        Task { _ = await app.commit(.settings(SettingsData(familyName: name))) }
     }
 
     private func makeBackup() {
@@ -125,7 +138,7 @@ struct PassDownView: View {
                     Text("Family Book").font(.headline).foregroundStyle(Palette.antiqueGold)
                     Text("\(people.count) people · \(stories.count) stories · \(photos.count) photos, set as a printable book.")
                         .font(.subheadline).foregroundStyle(Palette.orchidMist)
-                    Button("Export PDF") { confirmBook = true }.buttonStyle(GoldButtonStyle())
+                    Button("Make the family book") { confirmBook = true }.buttonStyle(GoldButtonStyle())
                 }
                 .padding(18)
                 .background(Palette.plumNoir, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -159,7 +172,7 @@ struct PassDownView: View {
         }
         .screenBackground()
         .alert("Export the family book?", isPresented: $confirmBook) {
-            Button("Make PDF") { makeBook() }
+            Button("Create PDF") { makeBook() }
             Button("Cancel", role: .cancel) {}
         } message: { Text("The PDF isn't encrypted. It includes your private items, so keep it somewhere safe.") }
         .sheet(item: Binding(get: { bookURL.map(ShareBox.init) }, set: { if $0 == nil { if let u = bookURL { try? FileManager.default.removeItem(at: u) }; bookURL = nil } })) {

@@ -27,12 +27,12 @@ struct MemoriesView: View {
                 .pickerStyle(.segmented)
                 if part == .stories {
                     if stories.isEmpty {
-                        EmptyStateView(symbol: "mic", title: "Every family has stories", message: "Record a grandparent telling one, or write one down.")
+                        EmptyStateView(symbol: "mic", title: "Every family has stories", message: "Tap Record a story below. A grandparent telling one is a fine place to start.")
                     }
                     ForEach(stories) { StoryRow(story: $0, player: player) }
                 } else {
                     if photos.isEmpty {
-                        EmptyStateView(symbol: "photo.stack", title: "Your photo archive", message: "Add scanned prints and old photos. Each is sealed on this iPhone.")
+                        EmptyStateView(symbol: "photo.stack", title: "Your photo archive", message: "Tap Add photos below for scanned prints and old photos. Each is sealed on this iPhone.")
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
                         ForEach(photos) { p in
@@ -48,17 +48,21 @@ struct MemoriesView: View {
             .padding(20)
         }
         .screenBackground()
-        .toolbar {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // Both ways to add, always in the same place, whichever list is showing.
             if app.canEdit {
-                ToolbarItem(placement: .primaryAction) {
-                    if part == .stories {
-                        Button { newStory = true } label: { Label("New story", systemImage: "plus") }
-                    } else {
-                        PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
-                            Label("Add photos", systemImage: "plus")
-                        }
+                HStack(spacing: 10) {
+                    Button { newStory = true } label: { Label("Record a story", systemImage: "mic.fill") }
+                        .buttonStyle(PrimaryButtonStyle())
+                    PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+                        Label("Add photos", systemImage: "photo.badge.plus")
+                            .font(.headline).foregroundStyle(Palette.ink)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.divider, lineWidth: 1))
                     }
                 }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(.bar)
             }
         }
         .sheet(isPresented: $newStory) { NavigationStack { StoryEditor(about: []) } }
@@ -77,6 +81,7 @@ struct MemoriesView: View {
                     drafts.append(PhotoData(attachmentID: id))
                 }
                 pickerItems = []
+                part = .photos
                 importedPhotos = drafts
             }
         }

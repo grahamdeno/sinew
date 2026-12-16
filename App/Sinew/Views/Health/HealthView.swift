@@ -23,8 +23,8 @@ struct HealthView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                ScreenTitle(text: "Family Health")
-                Text("Conditions, by relative").font(.subheadline).foregroundStyle(Palette.muted)
+                ScreenTitle(text: "Family health")
+                Text(coreAndChildren.count > 1 ? "Patterns for" : "What runs in the family").font(.subheadline).foregroundStyle(Palette.muted)
                 if coreAndChildren.count > 1 {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
@@ -70,7 +70,7 @@ struct HealthView: View {
         }
         .sheet(isPresented: $adding) { NavigationStack { ConditionEditor(original: nil, personID: root ?? people.first?.id ?? UUID()) } }
         .alert("Share outside Sinew?", isPresented: $confirmShare) {
-            Button("Make PDF") { makePDF() }
+            Button("Create PDF") { makePDF() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The summary leaves encryption once you share it. Anyone you send it to can read and forward it.")
@@ -167,7 +167,6 @@ struct ConditionEditor: View {
     @State private var draft: ConditionData
     @State private var onset = ""
     @State private var note = ""
-    @State private var askConsent = false
     @State private var confirmDelete = false
 
     init(original: ConditionData?, personID: UUID) {
@@ -177,6 +176,9 @@ struct ConditionEditor: View {
     }
 
     private var person: Person? { people.first { $0.id == draft.personID } }
+
+    /// A new entry about a living relative other than the keeper needs their agreement first.
+    private var needsConsent: Bool { original == nil && person?.isLiving == true && draft.personID != app.keeperPersonID }
 
     var body: some View {
         Form {
@@ -188,7 +190,7 @@ struct ConditionEditor: View {
                 Picker("Kind", selection: $draft.category) { ForEach(ConditionCategory.allCases) { Text($0.label).tag($0) } }
                 TextField("Age when it started", text: $onset).keyboardType(.numberPad)
                 TextField("Outcome or treatment", text: $draft.outcome)
-                Toggle("Cause of death", isOn: $draft.isCauseOfDeath)
+                if person?.isLiving != true { Toggle("Cause of death", isOn: $draft.isCauseOfDeath) }
             }
             Section("How sure") {
                 Picker("How sure", selection: $draft.confidence) {
@@ -205,6 +207,14 @@ struct ConditionEditor: View {
                     Text("Health for your immediate family and anyone under 18 stays with you unless you choose Share with family.")
                 }
             }
+            if needsConsent {
+                // Asked here, before the one Save, rather than in a pop-up after it (protocol 1.1, item 11).
+                Section {
+                    Label("\(person?.givenName ?? "This relative") is living. Health details are personal, so ask them before you save this.",
+                          systemImage: "person.fill.questionmark")
+                        .font(.subheadline).foregroundStyle(Palette.ink)
+                }
+            }
             if app.role == .contributor { Section { TextField("Note for the keeper (optional)", text: $note) } }
             if original != nil && app.canEdit { Section { Button("Delete entry", role: .destructive) { confirmDelete = true } } }
         }
@@ -214,21 +224,9 @@ struct ConditionEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(app.role == .contributor ? "Suggest" : "Save") {
-                    // Ask before recording a living relative's health (protocol 1.1, item 11).
-                    if original == nil, person?.isLiving == true, draft.personID != app.keeperPersonID { askConsent = true }
-                    else { Task { await save() } }
-                }
-                .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
         }
-        .alert("Do they know?", isPresented: $askConsent) {
-            Button("Yes, save it") { Task { await save() } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("\(person?.givenName ?? "This relative") is living. Health details are personal, so it's best to record them with their agreement.")
-        }
+        .bottomAction(needsConsent ? "They agreed, save" : (app.role == .contributor ? "Suggest" : "Save"),
+                      disabled: draft.name.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } }
         .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .condition, recordID: draft.id.uuidString), note: note) { dismiss() } }
@@ -238,6 +236,7 @@ struct ConditionEditor: View {
 
     private func save() async {
         draft.ageAtOnset = Int(onset)
+        if person?.isLiving == true { draft.isCauseOfDeath = false }
         if await app.commit(.condition(draft), note: note) { dismiss() }
     }
 }

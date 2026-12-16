@@ -138,17 +138,11 @@ struct FamilyCanvas: View {
             HStack(alignment: .top, spacing: 18) { ForEach(l.parents) { node($0, compact: false) } }
             HStack(alignment: .top, spacing: 18) {
                 ForEach(l.siblings) { node($0, compact: true) }
-                VStack(spacing: 4) {
-                    PersonBox(person: focus, isFocus: true, label: you ? "You" : nil, width: wide,
-                              portrait: portraits[focus.id], action: nil)
-                        .treeNode("p:\(focus.id)")
-                        .treeNode("centre:\(focus.id)") // only the middle box, so centring waits for the new layout
-                    Button { onOpen(focus.id) } label: {
-                        Text("Open profile").font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberry)
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
+                // One tap on the person in the middle opens their page; there is no separate link to find.
+                PersonBox(person: focus, isFocus: true, label: you ? "You" : nil, width: wide,
+                          portrait: portraits[focus.id], hint: "Opens their page") { onOpen(focus.id) }
+                    .treeNode("p:\(focus.id)")
+                    .treeNode("centre:\(focus.id)") // only the middle box, so centring waits for the new layout
                 ForEach(l.partners) { node($0, compact: false) }
             }
             if !l.childGroups.isEmpty {
@@ -170,6 +164,8 @@ struct FamilyCanvas: View {
         switch n.kind {
         case .person(let p, let note):
             PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id]) { tapped(p.id) }
+                .contextMenu { Button("Open \(p.givenName)'s page", systemImage: "person.text.rectangle") { onOpen(p.id) } }
+                .accessibilityAction(named: "Open their page") { onOpen(p.id) }
                 .treeNode(n.key)
         case .unnamed(let p):
             EmptyBox(title: "Add parent's name", detail: "", compact: compact, width: w) { onName(p) }
@@ -193,8 +189,9 @@ struct FamilyCanvas: View {
                         .overlay(Capsule().stroke(Palette.divider))
                 }
                 .buttonStyle(.plain)
-            } else if app.canEdit {
-                Text("Tap a dashed box to add someone. Tap a person to centre on them.")
+            } else if app.canEdit && people.count < 4 {
+                // A first-week hint only; once the tree has a few people it gets out of the way.
+                Text("Tap + to add family. Tap anyone to move to them, tap again to open.")
                     .font(.caption).foregroundStyle(Palette.ink)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Palette.card.opacity(0.95), in: Capsule())
@@ -476,6 +473,7 @@ struct PersonBox: View {
     var note: String? = nil
     /// The attachment of the person's first photo, shown as their portrait.
     var portrait: UUID? = nil
+    var hint = "Shows the tree around them"
     var action: (() -> Void)?
 
     var body: some View {
@@ -483,7 +481,7 @@ struct PersonBox: View {
             Button(action: action) { card }
                 .buttonStyle(.plain)
                 .accessibilityLabel(accessibilityText)
-                .accessibilityHint("Shows the tree around them")
+                .accessibilityHint(hint)
         } else {
             card
                 .accessibilityElement(children: .ignore)
@@ -541,8 +539,10 @@ struct PersonBox: View {
     }
 
     private var accessibilityText: String {
-        [label == nil ? nil : "You,", person.givenName, person.familyName, years, note.map { ", \($0)" },
-         person.side.isLine ? ", \(app.lineName(person.side))" : nil].compactMap { $0 }.joined(separator: " ")
+        let name = [label == nil ? nil : "You", [person.givenName, person.familyName].filter { !$0.isEmpty }.joined(separator: " ")]
+            .compactMap { $0 }.joined(separator: ", ")
+        return [name, years, note, person.side.isLine ? app.lineName(person.side) : nil]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 

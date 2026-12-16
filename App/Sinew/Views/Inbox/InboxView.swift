@@ -10,6 +10,19 @@ struct InboxView: View {
     private var waiting: [SuggestionItem] { items.filter { $0.isIncoming && $0.status == .waiting } }
     private var sent: [SuggestionItem] { items.filter { !$0.isIncoming } }
 
+    private func additions(from author: String) -> [SuggestionItem] {
+        waiting.filter { $0.authorName == author && $0.payload.map { !$0.isDeletion } == true }
+    }
+
+    /// Relatives with two or more additions waiting, in the order their newest suggestion arrived.
+    private var batchAuthors: [String] {
+        var seen: [String] = []
+        for item in waiting where !seen.contains(item.authorName) && additions(from: item.authorName).count > 1 {
+            seen.append(item.authorName)
+        }
+        return seen
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -20,6 +33,15 @@ struct InboxView: View {
                         SharingIntroCard()
                     } else if waiting.isEmpty {
                         EmptyStateView(symbol: "tray", title: "All caught up", message: "Suggestions from relatives appear here.")
+                    }
+                    // One decision for a batch from one relative; removals still need their own approval.
+                    ForEach(batchAuthors, id: \.self) { author in
+                        let batch = additions(from: author)
+                        Button("Approve all \(batch.count) from \(author)", systemImage: "checkmark.circle") {
+                            Task { for item in batch { _ = await sync.approve(item) } }
+                        }
+                        .buttonStyle(GoldButtonStyle())
+                        .disabled(sync.isSyncing)
                     }
                     ForEach(waiting) { SuggestionCard(item: $0) }
                 } else {

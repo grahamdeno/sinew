@@ -102,14 +102,14 @@ struct QuickAddSheet: View {
                     }
                     linkToggles(binding)
                     if relation != .partner {
-                        Picker("Kind", selection: binding.qualifier) {
+                        Picker("How they're related", selection: binding.qualifier) {
                             ForEach(RelationshipQualifier.allCases) { Text($0.label).tag($0) }
                         }
                     }
                   } label: {
-                    Text("Family line and links").frame(minHeight: 44)
+                    Text("Family line and how they're related").frame(minHeight: 44)
                   }
-                } header: { Text("Filled in for you") } footer: { Text(sideFooter(binding.wrappedValue)) }
+                } footer: { Text(sideFooter(binding.wrappedValue)) }
             }
 
             if app.role == .contributor {
@@ -124,11 +124,9 @@ struct QuickAddSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(app.role == .contributor ? "Suggest" : "Save") { Task { await save() } }
-                    .disabled(filled.isEmpty || saving || maxEntries == 0)
-            }
         }
+        .bottomAction(app.role == .contributor ? "Suggest" : "Save",
+                      disabled: filled.isEmpty || saving || maxEntries == 0) { Task { await save() } }
         .onAppear {
             if options == nil {
                 options = preset ?? builder.defaultOptions(for: relation, of: anchor)

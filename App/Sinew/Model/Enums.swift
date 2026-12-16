@@ -71,7 +71,8 @@ enum RelationshipKind: String, Codable, CaseIterable {
 enum RelationshipQualifier: String, Codable, CaseIterable, Identifiable {
     case biological, adoptive, step, foster
     var id: String { rawValue }
-    var label: String { rawValue.capitalized }
+    /// Shown to people; the stored raw value stays "biological".
+    var label: String { self == .biological ? "Birth" : rawValue.capitalized }
     /// Only biological links count toward family health patterns.
     var countsForHealth: Bool { self == .biological }
 }
@@ -130,7 +131,7 @@ enum DocumentCategory: String, Codable, CaseIterable, Identifiable {
     }
     var symbol: String {
         switch self {
-        case .birthMarriage: return "heart.text.square"
+        case .birthMarriage: return "figure.2.and.child.holdinghands"
         case .military: return "star.square"
         case .property: return "house"
         case .medical: return "cross.case"
@@ -151,7 +152,7 @@ enum HealthSharing: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .automatic: return "Standard"
+        case .automatic: return "Automatic"
         case .shared: return "Share with family"
         case .keeperOnly: return "Only me"
         }

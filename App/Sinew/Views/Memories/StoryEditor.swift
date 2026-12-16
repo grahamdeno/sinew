@@ -47,42 +47,35 @@ struct StoryEditor: View {
                     Button("Another prompt", systemImage: "shuffle") { promptIndex = (promptIndex + 1) % StoryPrompts.all.count }
                 } header: { Text("Today's prompt") }
             }
-            Section("Story") {
-                TextField("Title", text: $draft.title)
-                TextField("Told or written by", text: $draft.author)
-                TextField("When, for example 1960s", text: $draft.periodLabel)
-                NavigationLink {
-                    PeoplePicker(selection: $draft.personIDs)
-                } label: {
-                    LabeledContent("About", value: draft.personIDs.isEmpty ? "Choose" : "\(draft.personIDs.count) people")
-                }
-            }
             if mode == .voice {
+                // The recording comes first; the record button itself sits at the bottom, under the thumb.
                 Section {
                     if draft.audioID != nil, !recorder.isRecording {
                         Label("Recorded, \(Int(draft.durationSeconds)) seconds", systemImage: "waveform").foregroundStyle(Palette.sageInk)
                         Button("Record again", role: .destructive) { confirmRerecord = true }
                     } else {
-                        HStack {
-                            Text(timeString(recorder.elapsed)).font(.system(.title, design: .monospaced)).foregroundStyle(Palette.ink)
-                            Spacer()
-                            Button {
-                                Task {
-                                    if recorder.isRecording {
-                                        if case let (id, duration)? = recorder.stop() { draft.audioID = id; draft.durationSeconds = duration }
-                                    } else { await recorder.start() }
-                                }
-                            } label: {
-                                Image(systemName: recorder.isRecording ? "stop.circle.fill" : "record.circle")
-                                    .font(.system(size: 52)).foregroundStyle(Palette.mulberry)
-                            }
-                            .accessibilityLabel(recorder.isRecording ? "Stop recording" : "Start recording")
-                        }
+                        Text(timeString(recorder.elapsed))
+                            .font(.system(.largeTitle, design: .monospaced))
+                            .foregroundStyle(recorder.isRecording ? Palette.ink : Palette.muted)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityLabel(recorder.isRecording ? "Recording, \(Int(recorder.elapsed)) seconds" : "Not recording yet")
                         if recorder.isRecording { ProgressView(value: Double(recorder.level)).tint(Palette.antiqueGold) }
                     }
                 } footer: { Text("Recorded and sealed on this iPhone.") }
                 if recorder.permissionDenied {
                     Text("Sinew needs microphone access to record. You can turn it on in Settings.").foregroundStyle(Palette.error)
+                }
+            }
+            Section {
+                if mode == .voice && isNew {
+                    DisclosureGroup("Title, who's telling it, when") { detailFields }
+                } else {
+                    detailFields
+                }
+                NavigationLink {
+                    PeoplePicker(selection: $draft.personIDs)
+                } label: {
+                    LabeledContent("About", value: draft.personIDs.isEmpty ? "Choose" : "\(draft.personIDs.count) people")
                 }
             }
             Section(mode == .voice ? "Notes or transcript" : "The story") {
@@ -111,9 +104,30 @@ struct StoryEditor: View {
                     dismiss()
                 }
             }
-            ToolbarItem(placement: .confirmationAction) {
+            if showRecordButton {
+                // While the big record button holds the bottom, Save stays reachable here.
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(app.role == .contributor ? "Suggest" : "Save") { Task { await save() } }
+                        .disabled(!canSave)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showRecordButton {
+                recordButton
+            } else {
                 Button(app.role == .contributor ? "Suggest" : "Save") { Task { await save() } }
-                    .disabled(draft.title.isEmpty && draft.body.isEmpty && draft.audioID == nil)
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!canSave)
+                    .opacity(canSave ? 1 : 0.45)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(.bar)
+            }
+        }
+        .onAppear {
+            // Most stories are told by the person holding the phone; one tap changes it.
+            if isNew, draft.author.isEmpty, let me = app.keeperPersonID, let p = app.store.person(me) {
+                draft.author = p.givenName
             }
         }
         .confirmationDialog("Record again?", isPresented: $confirmRerecord, titleVisibility: .visible) {
@@ -146,6 +160,47 @@ struct StoryEditor: View {
     /// Removes a recording made in this editor that hasn't been saved; never the saved one.
     private func discardUnsavedRecording() {
         if let a = draft.audioID, a != originalAudio { AttachmentStore.shared.remove(a) }
+    }
+
+    private var canSave: Bool { !(draft.title.isEmpty && draft.body.isEmpty && draft.audioID == nil) || recorder.isRecording }
+
+    private var showRecordButton: Bool { mode == .voice && (draft.audioID == nil || recorder.isRecording) }
+
+    @ViewBuilder private var detailFields: some View {
+        TextField("Title (the prompt if left empty)", text: $draft.title)
+        TextField("Told or written by", text: $draft.author)
+        TextField("When, for example 1960s", text: $draft.periodLabel)
+    }
+
+    /// One large button: tap to record, tap again to stop. The recording is kept as soon as it stops.
+    private var recordButton: some View {
+        Button {
+            Task {
+                if recorder.isRecording {
+                    if case let (id, duration)? = recorder.stop() { draft.audioID = id; draft.durationSeconds = duration }
+                } else { await recorder.start() }
+            }
+        } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    Circle().stroke(Palette.mulberry, lineWidth: 4).frame(width: 76, height: 76)
+                    if recorder.isRecording {
+                        RoundedRectangle(cornerRadius: 6).fill(Palette.mulberry).frame(width: 28, height: 28)
+                    } else {
+                        Circle().fill(Palette.mulberry).frame(width: 60, height: 60)
+                    }
+                }
+                Text(recorder.isRecording ? "Tap to stop" : "Tap to record")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+            }
+            .frame(maxWidth: .infinity, minHeight: 110)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(recorder.isRecording ? "Stop recording" : "Start recording")
+        .sensoryFeedback(.impact(weight: .light), trigger: recorder.isRecording)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 
     private func timeString(_ t: TimeInterval) -> String { String(format: "%02d:%02d", Int(t) / 60, Int(t) % 60) }

@@ -17,8 +17,8 @@ struct VaultView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ScreenTitle(text: "Vault")
-                Label("\(lock.lockEnabled ? "Unlocked with \(lock.biometryName)" : "Lock is off") · \(documents.count) documents",
-                      systemImage: "lock.open.fill")
+                Label("\(lock.lockEnabled ? "Locks with \(lock.biometryName) when you leave" : "Lock is off") · \(documents.count) documents",
+                      systemImage: lock.lockEnabled ? "lock.fill" : "lock.slash")
                     .font(.subheadline).foregroundStyle(Palette.muted)
                 if app.canEdit {
                     Button { scanning = true } label: {
@@ -26,7 +26,7 @@ struct VaultView: View {
                             Image(systemName: "doc.viewfinder").font(.title).foregroundStyle(Palette.antiqueGold)
                             VStack(alignment: .leading) {
                                 Text("Scan a document").font(.headline).foregroundStyle(.white)
-                                Text("Edges and glare are fixed on this iPhone, then sealed.").font(.caption).foregroundStyle(Palette.orchidMist)
+                                Text("Certificates, letters, deeds. Kept private on this iPhone.").font(.caption).foregroundStyle(.white.opacity(0.85))
                             }
                             Spacer()
                         }
@@ -104,17 +104,31 @@ struct DocumentRow: View {
                 Image(systemName: document.category.symbol).font(.title3).foregroundStyle(Palette.mulberry)
                     .frame(width: 40, height: 40).background(Palette.plumTint, in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(document.title.isEmpty ? "Untitled document" : document.title).font(.headline).foregroundStyle(Palette.ink)
+                    Text(document.title.isEmpty ? "\(document.category.label) document" : document.title).font(.headline).foregroundStyle(Palette.ink)
                     Text([document.category.label, document.yearLabel].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(Palette.muted)
                 }
                 Spacer()
                 if document.isPrivate || document.category == .medical { Tag(text: "Only you") }
+                if app.canEdit { Color.clear.frame(width: 32, height: 1) } // room for the ⋯ button
             }
             .cardStyle(padding: 12)
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            // A visible way to edit, not only a long press.
+            if app.canEdit {
+                Menu {
+                    Button("Edit details", systemImage: "pencil") { editing = true }
+                } label: {
+                    Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Palette.muted)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("More for \(document.title.isEmpty ? "this document" : document.title)")
+            }
+        }
         .contextMenu { if app.canEdit { Button("Edit details", systemImage: "pencil") { editing = true } } }
+        .accessibilityAction(named: "Edit details") { if app.canEdit { editing = true } }
         .sheet(isPresented: $viewing) { NavigationStack { DocumentViewer(document: document) } }
         .sheet(isPresented: $editing) { NavigationStack { DocumentEditor(draft: document.data, isNew: false) } }
     }
@@ -150,12 +164,34 @@ struct DocumentEditor: View {
     let isNew: Bool
     @State private var note = ""
     @State private var confirmDelete = false
+    @State private var categoryTouched = false
+
+    /// A best guess from common words in a title; the person can always change it.
+    static func category(for title: String) -> DocumentCategory? {
+        let t = title.lowercased()
+        let words = t.split { !$0.isLetter && !$0.isNumber && $0 != "-" }.map(String.init)
+        // Medical first, so a medical word always keeps the document private.
+        let rules: [(DocumentCategory, [String])] = [
+            (.medical, ["medical", "hospital", "vaccin", "prescription", "doctor", "health", "immuni"]),
+            (.birthMarriage, ["birth", "marriage", "wedding", "baptism", "christening", "adoption", "divorce"]),
+            (.military, ["military", "army", "navy", "air force", "marine", "dd-214", "dd214", "discharge", "service record", "draft card"]),
+            (.legal, ["will", "trust", "attorney", "probate", "court", "death certificate", "obituary"]),
+            (.property, ["deed", "property", "mortgage", "house", "land"]),
+            (.immigration, ["passport", "visa", "naturali", "immigration", "citizenship", "manifest", "green card"]),
+        ]
+        func matches(_ key: String) -> Bool {
+            key.contains(" ") ? t.contains(key) : words.contains { ["will", "land", "house", "trust", "court", "army", "navy"].contains(key) ? $0 == key : $0.hasPrefix(key) }
+        }
+        return rules.first { $0.1.contains(where: matches) }?.0
+    }
 
     var body: some View {
         Form {
             Section("Document") {
                 TextField("Title, for example Birth certificate", text: $draft.title)
-                Picker("Category", selection: $draft.category) { ForEach(DocumentCategory.allCases) { Text($0.label).tag($0) } }
+                Picker("Category", selection: Binding(get: { draft.category }, set: { draft.category = $0; categoryTouched = true })) {
+                    ForEach(DocumentCategory.allCases) { Text($0.label).tag($0) }
+                }
                 TextField("Year", text: $draft.yearLabel)
                 NavigationLink { PeoplePicker(selection: $draft.personIDs) } label: {
                     LabeledContent("About", value: draft.personIDs.isEmpty ? "Choose" : "\(draft.personIDs.count) people")
@@ -178,9 +214,13 @@ struct DocumentEditor: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { if isNew { AttachmentStore.shared.remove(draft.attachmentID) }; dismiss() }
             }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(app.role == .contributor ? "Suggest" : "Save") { Task { if await app.commit(.document(draft), note: note) { dismiss() } } }
-            }
+        }
+        .bottomAction(app.role == .contributor ? "Suggest" : "Save") {
+            Task { if await app.commit(.document(draft), note: note) { dismiss() } }
+        }
+        .onChange(of: draft.title) { _, title in
+            // A new document's category follows its title until the person picks one.
+            if isNew, !categoryTouched, let guess = Self.category(for: title) { draft.category = guess }
         }
         .confirmationDialog("Delete this document?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {

@@ -19,6 +19,7 @@ enum LockWindow {
         let host = UIHostingController(rootView: LockLayer().environmentObject(app).environmentObject(app.lock))
         host.view.backgroundColor = .clear
         w.rootViewController = host
+        w.overrideUserInterfaceStyle = .light
         w.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 2)
         window = w
         watch = app.lock.$isLocked.receive(on: RunLoop.main).sink { _ in update(app) }

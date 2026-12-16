@@ -11,6 +11,7 @@ struct MembersView: View {
     @State private var removing: MemberProfile?
     @State private var reclaiming = false
     @State private var deleting = false
+    @State private var inviteAfterCode = false
 
     /// The keeper's sharing ID, so the family server can be set to accept only this iPhone during testing (SR-08).
     private var sharingIDSection: some View {
@@ -85,12 +86,15 @@ struct MembersView: View {
                 Section {
                     Button("Invite a relative", systemImage: "person.badge.plus") {
                         // The recovery code must be saved before anyone else depends on this record.
-                        if app.recoveryCodeSaved { inviting = true } else { savingCode = true }
+                        if app.recoveryCodeSaved { inviting = true } else { inviteAfterCode = true; savingCode = true }
                     }
-                    Button(sync.isSyncing ? "Sharing…" : "Share latest changes now", systemImage: "arrow.triangle.2.circlepath") {
-                        Task { await sync.publishNow() }
+                    // Changes are shared automatically; a manual retry only when something didn't go through.
+                    if sync.lastError != nil || !sync.pendingRemovals.isEmpty {
+                        Button(sync.isSyncing ? "Sharing…" : "Try again", systemImage: "arrow.triangle.2.circlepath") {
+                            Task { await sync.publishNow() }
+                        }
+                        .disabled(sync.isSyncing)
                     }
-                    .disabled(sync.isSyncing)
                 }
                 Section("Who can see what") {
                     if members.filter({ $0.memberID != app.identity.memberID }).isEmpty { Text("No relatives yet.").foregroundStyle(Palette.muted) }
@@ -100,13 +104,20 @@ struct MembersView: View {
                                 Text(m.name).font(.headline)
                                 Text(m.role.label).font(.caption).foregroundStyle(Palette.muted)
                                 if sync.pendingRemovals.contains(m.memberID) {
-                                    Text("Removal not finished. Tap Share latest changes now.").font(.caption).foregroundStyle(Palette.error)
+                                    Text("Removal not finished yet. Tap Try again above.").font(.caption).foregroundStyle(Palette.error)
                                 }
                             }
                             Spacer()
                             ForEach(app.lines.filter { m.scopes.contains(Scope(side: $0.id)) }) { l in
                                 Tag(text: SideTag.shortName(l.name), kind: .line(l.colorIndex))
                             }
+                            Menu {
+                                Button("Remove \(m.name)", systemImage: "person.badge.minus", role: .destructive) { removing = m }
+                            } label: {
+                                Image(systemName: "ellipsis").foregroundStyle(Palette.muted)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("More for \(m.name)")
                         }
                         .swipeActions { Button("Remove", role: .destructive) { removing = m } }
                         .accessibilityAction(named: "Remove") { removing = m }
@@ -133,7 +144,11 @@ struct MembersView: View {
         .screenBackground()
         .navigationTitle("Family sharing")
         .sheet(isPresented: $inviting) { NavigationStack { InviteView() } }
-        .sheet(isPresented: $savingCode) {
+        .sheet(isPresented: $savingCode, onDismiss: {
+            // Saving the code was a step on the way to inviting, so carry on to the invitation.
+            if inviteAfterCode && app.recoveryCodeSaved { inviting = true }
+            inviteAfterCode = false
+        }) {
             NavigationStack {
                 RecoveryCodeView(code: app.vault?.recoveryCode ?? "") { app.recoveryCodeSaved = true; savingCode = false }
             }
@@ -178,7 +193,7 @@ struct InviteView: View {
                         Text("Not in the tree yet").tag(UUID?.none)
                         ForEach(people) { Text($0.fullName).tag(UUID?.some($0.id)) }
                     }
-                }
+                } footer: { Text("Choosing them turns on their own family line below.") }
                 Section {
                     ForEach(app.lines) { l in
                         Toggle(l.name, isOn: Binding(get: { shared.contains(l.id) },
@@ -226,14 +241,23 @@ struct InviteView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if invite == nil {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Show code") {
-                        var scopes: [Scope] = [.core]
-                        scopes += app.lines.filter { shared.contains($0.id) }.map { Scope(side: $0.id) }
-                        do { invite = try sync.makeInvite(role: role, scopes: scopes) } catch { self.error = "Only the keeper can invite." }
-                    }
+                Button("Show invitation code", systemImage: "qrcode") {
+                    var scopes: [Scope] = [.core]
+                    scopes += app.lines.filter { shared.contains($0.id) }.map { Scope(side: $0.id) }
+                    do { invite = try sync.makeInvite(role: role, scopes: scopes) } catch { self.error = "Only the keeper can invite." }
                 }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(.bar)
+            }
+        }
+        .onChange(of: personID) { _, id in
+            // The person's own family line is the likely choice; it stays a toggle they can change.
+            if let side = people.first(where: { $0.id == id })?.side, app.lines.contains(where: { $0.id == side }) {
+                shared.insert(side)
             }
         }
         .task(id: invite?.inviteID) {

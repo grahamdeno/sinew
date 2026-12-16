@@ -76,6 +76,23 @@ extension View {
     func screenBackground() -> some View {
         self.background(Palette.heirloomLinen.ignoresSafeArea())
     }
+
+    /// The screen's one primary action, pinned at the bottom where the thumb is (in place of a top-right Save).
+    func bottomAction(_ title: String, systemImage: String? = nil, disabled: Bool = false,
+                      action: @escaping () -> Void) -> some View {
+        self.safeAreaInset(edge: .bottom, spacing: 0) {
+            Button(action: action) {
+                if let systemImage { Label(title, systemImage: systemImage) } else { Text(title) }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(disabled)
+            .opacity(disabled ? 0.45 : 1)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+            .background(.bar)
+        }
+    }
 }
 
 /// The primary action button: Mulberry with white text (8.6:1).
