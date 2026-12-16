@@ -110,6 +110,7 @@ struct PrimaryButtonStyle: ButtonStyle {
 
 /// Approve-type actions: Antique Gold with Night Plum text (7.4:1).
 struct GoldButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
@@ -117,6 +118,7 @@ struct GoldButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(Palette.antiqueGold.opacity(configuration.isPressed ? 0.8 : 1),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.5)
     }
 }
 

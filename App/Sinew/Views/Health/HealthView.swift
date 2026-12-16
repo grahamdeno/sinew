@@ -190,7 +190,7 @@ struct ConditionEditor: View {
                 Picker("Kind", selection: $draft.category) { ForEach(ConditionCategory.allCases) { Text($0.label).tag($0) } }
                 TextField("Age when it started", text: $onset).keyboardType(.numberPad)
                 TextField("Outcome or treatment", text: $draft.outcome)
-                if original != nil || person?.isLiving != true { Toggle("Cause of death", isOn: $draft.isCauseOfDeath) }
+                if original?.isCauseOfDeath == true || person?.isLiving != true { Toggle("Cause of death", isOn: $draft.isCauseOfDeath) }
             }
             Section("How sure") {
                 Picker("How sure", selection: $draft.confidence) {

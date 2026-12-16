@@ -53,8 +53,8 @@ struct MemoriesView: View {
             if app.canEdit {
                 // Side by side when they fit; stacked at large text sizes.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { recordButton; photosButton }
-                    VStack(spacing: 8) { recordButton; photosButton }
+                    HStack(spacing: 10) { recordButton(fixed: true); photosButton(fixed: true) }
+                    VStack(spacing: 8) { recordButton(fixed: false); photosButton(fixed: false) }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .background(.bar)
@@ -83,14 +83,15 @@ struct MemoriesView: View {
         .onDisappear { player.stop() }
     }
 
-    private var recordButton: some View {
-        Button { newStory = true } label: { Label("Record a story", systemImage: "mic.fill").fixedSize() }
+    /// `fixed` keeps the label on one line, so the side-by-side layout is chosen only when both fit unwrapped.
+    private func recordButton(fixed: Bool) -> some View {
+        Button { newStory = true } label: { Label("Record a story", systemImage: "mic.fill").fixedSize(horizontal: fixed, vertical: false) }
             .buttonStyle(PrimaryButtonStyle())
     }
 
-    private var photosButton: some View {
+    private func photosButton(fixed: Bool) -> some View {
         PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
-            Label("Add photos", systemImage: "photo.badge.plus").fixedSize()
+            Label("Add photos", systemImage: "photo.badge.plus").fixedSize(horizontal: fixed, vertical: false)
                 .font(.headline).foregroundStyle(Palette.ink)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.divider, lineWidth: 1))
