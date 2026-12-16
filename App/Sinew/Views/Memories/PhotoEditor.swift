@@ -56,7 +56,7 @@ struct PhotoEditor: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
-                Button(index + 1 < queue.count ? "Next photo" : (app.role == .contributor ? "Suggest" : "Add to archive")) {
+                Button(index + 1 < queue.count ? "Next photo" : (app.role == .contributor ? "Suggest" : (isNew ? "Add to archive" : "Save"))) {
                     Task { await saveCurrent() }
                 }
                 .buttonStyle(PrimaryButtonStyle())

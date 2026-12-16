@@ -51,15 +51,10 @@ struct MemoriesView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // Both ways to add, always in the same place, whichever list is showing.
             if app.canEdit {
-                HStack(spacing: 10) {
-                    Button { newStory = true } label: { Label("Record a story", systemImage: "mic.fill") }
-                        .buttonStyle(PrimaryButtonStyle())
-                    PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
-                        Label("Add photos", systemImage: "photo.badge.plus")
-                            .font(.headline).foregroundStyle(Palette.ink)
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.divider, lineWidth: 1))
-                    }
+                // Side by side when they fit; stacked at large text sizes.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { recordButton; photosButton }
+                    VStack(spacing: 8) { recordButton; photosButton }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .background(.bar)
@@ -86,6 +81,20 @@ struct MemoriesView: View {
             }
         }
         .onDisappear { player.stop() }
+    }
+
+    private var recordButton: some View {
+        Button { newStory = true } label: { Label("Record a story", systemImage: "mic.fill").fixedSize() }
+            .buttonStyle(PrimaryButtonStyle())
+    }
+
+    private var photosButton: some View {
+        PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+            Label("Add photos", systemImage: "photo.badge.plus").fixedSize()
+                .font(.headline).foregroundStyle(Palette.ink)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.divider, lineWidth: 1))
+        }
     }
 
     /// Re-encodes as JPEG, which also drops location and camera metadata.

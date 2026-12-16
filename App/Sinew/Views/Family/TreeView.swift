@@ -5,6 +5,7 @@ import SwiftUI
 /// searchable list ("Everyone"), filterable by family line.
 struct TreeView: View {
     @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var sync: SyncEngine
     @Query private var people: [Person]
     @Query private var relationships: [Relationship]
     @Query(sort: \PhotoItem.createdAt) private var photos: [PhotoItem]
@@ -70,7 +71,7 @@ struct TreeView: View {
         .navigationDestination(item: $openID) { PersonView(personID: $0) }
         .sheet(isPresented: $inviting) {
             // Invite means invite: once sharing is set up and the recovery code is saved, go straight to the invitation.
-            if SyncEngine.isAvailable, app.link != nil, app.recoveryCodeSaved {
+            if SyncEngine.isAvailable, app.link != nil, app.recoveryCodeSaved, !sync.needsReclaim() {
                 NavigationStack { InviteView() }
             } else {
                 NavigationStack {

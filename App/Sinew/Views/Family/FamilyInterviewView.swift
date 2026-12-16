@@ -186,7 +186,7 @@ struct FamilyInterviewView: View {
     private func hint(_ step: Step, anchor a: PersonData) -> String {
         switch step {
         case .partner: return "Your current partner. Add former or late partners from the tree, where you can mark them as former."
-        case .rootParents: return "Each parent's family gets its own line, named after them. You can rename lines in Settings."
+        case .rootParents: return "A new family line is named after the parent on it. You can rename lines in Settings."
         case .rootSiblings: return "They're linked to your parents automatically. Add half-siblings later from their profile."
         case .rootChildren:
             let current = graph.currentPartners(of: a.id).compactMap { id in people.first { $0.id == id }?.givenName }
@@ -241,7 +241,7 @@ struct FamilyInterviewView: View {
             entries.append(QuickEntry())
         }
         if step == .rootParents {
-            parentSides = builder.rootParentPlacements().map(\.side)
+            parentSides = builder.interviewParentPlacements().map(\.side)
         }
         if step == .partnersParents, let partner = anchor(for: step) {
             let p = builder.suggestedPlacement(for: .parent, of: partner)
@@ -308,10 +308,11 @@ struct FamilyInterviewView: View {
         let named = entries.enumerated().filter { !$0.element.person.isEmpty && $0.offset < parentSides.count }
         for (i, e) in named {
             let side = parentSides[i]
-            guard named.filter({ parentSides[$0.offset] == side }).count == 1,
+            // Only a line that holds nobody but this new parent (the working copy already includes them).
+            guard side != .core, people.filter({ $0.side == side }).count == 1,
                   var line = app.lines.first(where: { $0.id == side }), startingNames.contains(line.name) else { continue }
             line.name = "\(e.person.givenName.trimmingCharacters(in: .whitespacesAndNewlines))'s family"
-            _ = await app.commit(.line(line.cleaned))
+            _ = await app.commit(.line(line.cleaned), quiet: true)
         }
     }
 

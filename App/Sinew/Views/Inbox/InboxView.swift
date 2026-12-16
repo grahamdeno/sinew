@@ -6,19 +6,26 @@ struct InboxView: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var sync: SyncEngine
     @Query(sort: \SuggestionItem.createdAt, order: .reverse) private var items: [SuggestionItem]
+    @State private var approvingAll = false
 
     private var waiting: [SuggestionItem] { items.filter { $0.isIncoming && $0.status == .waiting } }
     private var sent: [SuggestionItem] { items.filter { !$0.isIncoming } }
 
-    private func additions(from author: String) -> [SuggestionItem] {
-        waiting.filter { $0.authorName == author && $0.payload.map { !$0.isDeletion } == true }
+    /// New records from one relative (by their member ID, never by name). Removals, changes to existing records and
+    /// kinds the keeper never takes from suggestions are left for one-at-a-time review.
+    private func additions(from member: String) -> [SuggestionItem] {
+        waiting.filter { item in
+            guard item.authorMemberID == member, let p = item.payload, !p.isDeletion,
+                  ![RecordType.member, .settings, .line].contains(p.type) else { return false }
+            return sync.existing(for: p) == nil
+        }
     }
 
     /// Relatives with two or more additions waiting, in the order their newest suggestion arrived.
     private var batchAuthors: [String] {
         var seen: [String] = []
-        for item in waiting where !seen.contains(item.authorName) && additions(from: item.authorName).count > 1 {
-            seen.append(item.authorName)
+        for item in waiting where !seen.contains(item.authorMemberID) && additions(from: item.authorMemberID).count > 1 {
+            seen.append(item.authorMemberID)
         }
         return seen
     }
@@ -35,13 +42,17 @@ struct InboxView: View {
                         EmptyStateView(symbol: "tray", title: "All caught up", message: "Suggestions from relatives appear here.")
                     }
                     // One decision for a batch from one relative; removals still need their own approval.
-                    ForEach(batchAuthors, id: \.self) { author in
-                        let batch = additions(from: author)
-                        Button("Approve all \(batch.count) from \(author)", systemImage: "checkmark.circle") {
-                            Task { for item in batch { _ = await sync.approve(item) } }
+                    ForEach(batchAuthors, id: \.self) { member in
+                        let batch = additions(from: member)
+                        Button("Approve all \(batch.count) new from \(batch.first?.authorName ?? "this relative")", systemImage: "checkmark.circle") {
+                            approvingAll = true
+                            Task {
+                                for item in batch where item.status == .waiting { _ = await sync.approve(item) }
+                                approvingAll = false
+                            }
                         }
                         .buttonStyle(GoldButtonStyle())
-                        .disabled(sync.isSyncing)
+                        .disabled(sync.isSyncing || approvingAll)
                     }
                     ForEach(waiting) { SuggestionCard(item: $0) }
                 } else {

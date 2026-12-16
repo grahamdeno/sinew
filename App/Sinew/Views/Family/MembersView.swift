@@ -179,6 +179,8 @@ struct InviteView: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Person.givenName) private var people: [Person]
     @State private var shared: Set<Side> = []
+    /// The line turned on automatically from the chosen person, until the keeper touches that toggle.
+    @State private var autoLine: Side?
     @State private var role: Role = .contributor
     @State private var personID: UUID?
     @State private var invite: Invite?
@@ -197,7 +199,8 @@ struct InviteView: View {
                 Section {
                     ForEach(app.lines) { l in
                         Toggle(l.name, isOn: Binding(get: { shared.contains(l.id) },
-                                                     set: { if $0 { shared.insert(l.id) } else { shared.remove(l.id) } }))
+                                                     set: { if autoLine == l.id { autoLine = nil }
+                                                            if $0 { shared.insert(l.id) } else { shared.remove(l.id) } }))
                             .tint(Palette.mulberry)
                     }
                     Label("Your private items stay with you", systemImage: "lock.fill").foregroundStyle(Palette.muted)
@@ -255,9 +258,13 @@ struct InviteView: View {
             }
         }
         .onChange(of: personID) { _, id in
-            // The person's own family line is the likely choice; it stays a toggle they can change.
-            if let side = people.first(where: { $0.id == id })?.side, app.lines.contains(where: { $0.id == side }) {
+            // The person's own family line is the likely choice; it stays a toggle they can change. A line turned on
+            // only because of an earlier choice of person is turned off again, so a mistaken pick shares nothing.
+            if let auto = autoLine { shared.remove(auto); autoLine = nil }
+            if let side = people.first(where: { $0.id == id })?.side, app.lines.contains(where: { $0.id == side }),
+               !shared.contains(side) {
                 shared.insert(side)
+                autoLine = side
             }
         }
         .task(id: invite?.inviteID) {

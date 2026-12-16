@@ -86,7 +86,6 @@ extension View {
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(disabled)
-            .opacity(disabled ? 0.45 : 1)
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 8)
@@ -97,6 +96,7 @@ extension View {
 
 /// The primary action button: Mulberry with white text (8.6:1).
 struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
@@ -104,6 +104,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 52)
             .background(Palette.mulberry.opacity(configuration.isPressed ? 0.8 : 1),
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.45)
     }
 }
 

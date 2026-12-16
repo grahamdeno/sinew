@@ -119,15 +119,8 @@ struct StoryEditor: View {
                 Button(app.role == .contributor ? "Suggest" : "Save") { Task { await save() } }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(!canSave)
-                    .opacity(canSave ? 1 : 0.45)
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(.bar)
-            }
-        }
-        .onAppear {
-            // Most stories are told by the person holding the phone; one tap changes it.
-            if isNew, draft.author.isEmpty, let me = app.keeperPersonID, let p = app.store.person(me) {
-                draft.author = p.givenName
             }
         }
         .confirmationDialog("Record again?", isPresented: $confirmRerecord, titleVisibility: .visible) {
@@ -149,6 +142,11 @@ struct StoryEditor: View {
     private func save() async {
         if recorder.isRecording, case let (id, d)? = recorder.stop() { draft.audioID = id; draft.durationSeconds = d }
         draft.kind = draft.audioID != nil ? .voice : .written
+        // A written story left without a teller was most likely written by whoever holds the phone. A recording is
+        // never credited automatically: the voice may be a grandparent's.
+        if isNew, draft.kind == .written, draft.author.isEmpty, let me = app.keeperPersonID, let p = app.store.person(me) {
+            draft.author = p.givenName
+        }
         if draft.title.isEmpty && isNew { draft.title = StoryPrompts.all[promptIndex].0 }
         if await app.commit(.story(draft), note: note) {
             // The keeper's saved story now points at the new recording, so the old one can go.

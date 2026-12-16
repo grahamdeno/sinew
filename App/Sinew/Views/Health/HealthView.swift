@@ -190,7 +190,7 @@ struct ConditionEditor: View {
                 Picker("Kind", selection: $draft.category) { ForEach(ConditionCategory.allCases) { Text($0.label).tag($0) } }
                 TextField("Age when it started", text: $onset).keyboardType(.numberPad)
                 TextField("Outcome or treatment", text: $draft.outcome)
-                if person?.isLiving != true { Toggle("Cause of death", isOn: $draft.isCauseOfDeath) }
+                if original != nil || person?.isLiving != true { Toggle("Cause of death", isOn: $draft.isCauseOfDeath) }
             }
             Section("How sure") {
                 Picker("How sure", selection: $draft.confidence) {
@@ -225,7 +225,8 @@ struct ConditionEditor: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         }
-        .bottomAction(needsConsent ? "They agreed, save" : (app.role == .contributor ? "Suggest" : "Save"),
+        .bottomAction(needsConsent ? (app.role == .contributor ? "They agreed, suggest" : "They agreed, save")
+                                   : (app.role == .contributor ? "Suggest" : "Save"),
                       disabled: draft.name.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } }
         .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -236,7 +237,7 @@ struct ConditionEditor: View {
 
     private func save() async {
         draft.ageAtOnset = Int(onset)
-        if person?.isLiving == true { draft.isCauseOfDeath = false }
+        if original == nil, person?.isLiving == true { draft.isCauseOfDeath = false }
         if await app.commit(.condition(draft), note: note) { dismiss() }
     }
 }
