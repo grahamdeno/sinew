@@ -173,8 +173,12 @@ struct QRScannerView: UIViewControllerRepresentable {
 
 struct ShareSheet: UIViewControllerRepresentable {
     let items: [Any]
+    /// Called when the sheet closes: true if the item was saved or sent somewhere.
+    var onComplete: ((Bool) -> Void)? = nil
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let c = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        c.completionWithItemsHandler = { _, completed, _, _ in onComplete?(completed) }
+        return c
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
