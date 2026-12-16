@@ -16,6 +16,8 @@ struct FamilyInterviewView: View {
     @State private var people: [PersonData] = []
     @State private var relationships: [RelationshipData] = []
     @State private var loaded = false
+    /// The number of questions when the interview opened, so "of N" never shrinks partway through.
+    @State private var totalSteps = 0
     @State private var stepIndex = 0
     @State private var entries: [QuickEntry] = [QuickEntry()]
     @State private var parentSides: [Side] = [.sideA, .sideB]
@@ -68,6 +70,7 @@ struct FamilyInterviewView: View {
             relationships = storedRelationships.map(\.data)
             loaded = true
             resetEntries()
+            totalSteps = steps.count
         }
     }
 
@@ -78,9 +81,10 @@ struct FamilyInterviewView: View {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     // How far there is to go, so the interview is a finite task.
-                    let position = min(stepIndex + 1, max(steps.count, 1))
-                    Text("Question \(position) of \(steps.count)").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
-                    ProgressView(value: Double(position), total: Double(max(steps.count, 1)))
+                    let total = max(totalSteps, steps.count, 1)
+                    let position = min(total - (steps.count - stepIndex) + 1, total)
+                    Text("Question \(position) of \(total)").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
+                    ProgressView(value: Double(position), total: Double(total))
                         .tint(Palette.mulberryInk)
                         .accessibilityHidden(true)
                     Text(question(step, anchor: anchor)).font(Typeface.serif(26, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
