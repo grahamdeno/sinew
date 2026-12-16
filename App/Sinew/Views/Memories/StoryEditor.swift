@@ -181,11 +181,11 @@ struct StoryEditor: View {
         } label: {
             VStack(spacing: 6) {
                 ZStack {
-                    Circle().stroke(Palette.mulberry, lineWidth: 4).frame(width: 76, height: 76)
+                    Circle().stroke(Palette.mulberryInk, lineWidth: 4).frame(width: 76, height: 76)
                     if recorder.isRecording {
-                        RoundedRectangle(cornerRadius: 6).fill(Palette.mulberry).frame(width: 28, height: 28)
+                        RoundedRectangle(cornerRadius: 6).fill(Palette.mulberryInk).frame(width: 28, height: 28)
                     } else {
-                        Circle().fill(Palette.mulberry).frame(width: 60, height: 60)
+                        Circle().fill(Palette.mulberryInk).frame(width: 60, height: 60)
                     }
                 }
                 Text(recorder.isRecording ? "Tap to stop" : "Tap to record")

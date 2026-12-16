@@ -10,7 +10,7 @@ final class QuickActions: ObservableObject {
     /// True when a sheet or other screen is already shown over the tabs.
     static var somethingPresented: Bool {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).contains { $0.isKeyWindow && $0.rootViewController?.presentedViewController != nil }
+            .flatMap(\.windows).contains { $0.rootViewController?.presentedViewController != nil }
     }
 }
 

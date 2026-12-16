@@ -91,8 +91,9 @@ struct VaultView: View {
                 var datas: [Data] = []
                 for item in items { if let data = try? await item.loadTransferable(type: Data.self) { datas.append(data) } }
                 photoItems = []
+                let loaded = datas
                 let made = await Task.detached(priority: .userInitiated) {
-                    VaultView.pdf(from: datas.compactMap { UIImage(data: $0).map(VaultView.downscaled) })
+                    VaultView.pdf(from: loaded.compactMap { UIImage(data: $0).map(VaultView.downscaled) })
                 }.value
                 seal(made)
             }

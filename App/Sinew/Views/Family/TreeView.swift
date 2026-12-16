@@ -70,7 +70,7 @@ struct TreeView: View {
                     .overlay(Capsule().stroke(Palette.divider))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Search \(people.count) people")
+                .accessibilityLabel("Search \(people.count) \(people.count == 1 ? "person" : "people")")
                 .accessibilityInputLabels(["Search", "Search the family", "Search \(people.count) people"])
                 .accessibilityHint("Shows everyone as a list")
                 .padding(.horizontal, Space.l)
@@ -198,6 +198,7 @@ struct EveryoneList: View {
         .task {
             guard startSearching else { return }
             try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
             searching = true
         }
         .navigationTitle("Everyone")
