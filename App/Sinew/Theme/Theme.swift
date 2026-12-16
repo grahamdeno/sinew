@@ -17,7 +17,7 @@ enum Palette {
     static let rosewood = Color(light: 0xA5525E, dark: 0xE7A0AA)      // first family line text (never errors)
     static let card = Color(light: 0xFCF9F5, dark: 0x2F1C2B)
     static let ink = Color(light: 0x22111F, dark: 0xF5EFE8)           // body text
-    static let muted = Color(light: 0x6B5867, dark: 0xBFAEBB)         // 5.7:1 on linen; 7.6:1 on Night Plum
+    static let muted = Color(light: 0x6B5867, dark: 0xBFAEBB)         // 5.7:1 on linen; 8.6:1 on Night Plum
     static let plumTint = Color(light: 0xEFE6EE, dark: 0x3D2639)
     static let neutralTint = Color(light: 0xEEE6E9, dark: 0x382634)
     static let divider = Color(light: 0xCDBBC9, dark: 0x4E3749)
