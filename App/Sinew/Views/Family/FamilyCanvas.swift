@@ -135,8 +135,15 @@ struct FamilyCanvas: View {
             .onChange(of: people.map(\.id)) { _, ids in
                 fresh = Set(ids).subtracting(seen)
                 seen.formUnion(ids)
-                // The layout grows around the new person: settle once on the person in the middle, after it is placed.
-                if !fresh.isEmpty { pendingCentre = true }
+                // Someone added next to the person in the middle: settle once on them after the new layout is placed.
+                // People arriving from a sync elsewhere in the tree don't move the view.
+                let near = Set(graph.parents(of: focusID) + graph.children(of: focusID) + graph.partners(of: focusID)
+                               + graph.siblings(of: focusID))
+                if !fresh.isDisjoint(with: near) {
+                    pendingCentre = true
+                    // If the middle box didn't move, nothing consumes the flag; clear it so it can't fire later.
+                    Task { try? await Task.sleep(for: .seconds(1)); pendingCentre = false }
+                }
                 // Spring once: clear before the tree next rebuilds, so nobody springs in again.
                 if !fresh.isEmpty { Task { try? await Task.sleep(for: .seconds(0.8)); fresh = [] } }
             }

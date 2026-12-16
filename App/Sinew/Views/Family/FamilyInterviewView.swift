@@ -150,7 +150,7 @@ struct FamilyInterviewView: View {
     private var finished: some View {
         let all = storedPeople.map(\.data)
         let graph = FamilyGraph(people: all, relationships: storedRelationships.map(\.data))
-        let generations = root.map { Set(graph.generations(from: $0.id).values).count } ?? 1
+        let generations = root.map { Set(graph.generations(from: $0.id).values.filter { $0 != 99 }).count } ?? 1
         let lines = Set(all.filter { $0.side.isLine }.map(\.side)).count
         return VStack(spacing: Space.l) {
             Image(systemName: "tree.fill").font(.system(size: 48)).foregroundStyle(Palette.sageInk).accessibilityHidden(true)

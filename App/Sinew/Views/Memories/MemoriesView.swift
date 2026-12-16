@@ -115,16 +115,10 @@ struct StoryRow: View {
     /// A typed title wins. Otherwise a name built from what is known, so no two rows read "Untitled story".
     private var displayTitle: String {
         if !story.title.isEmpty { return story.title }
-        let when = story.periodLabel.isEmpty ? story.createdAt.formatted(.dateTime.day().month(.abbreviated)) : story.periodLabel
-        let about = story.personIDs.compactMap { app.store.person($0)?.givenName }.filter { !$0.isEmpty }
-        let teller = story.author.trimmingCharacters(in: .whitespaces)
-        switch (about.isEmpty, teller.isEmpty) {
-        case (false, false) where !(about.count == 1 && about[0] == teller.split(separator: " ").first.map(String.init)):
-            return "About \(about.joined(separator: " and ")), told by \(teller)"
-        case (false, _): return "About \(about.joined(separator: " and ")), \(when)"
-        case (true, false): return "Told by \(teller), \(when)"
-        case (true, true): return "\(story.kind == .voice ? "Voice story" : "Story"), \(when)"
-        }
+        // The teller and period already show in the row, so the name says who it's about, or when it was added.
+        let about = story.personIDs.prefix(3).compactMap { app.store.person($0)?.givenName }.filter { !$0.isEmpty }
+        if !about.isEmpty { return "About \(about.joined(separator: " and "))" }
+        return "\(story.kind == .voice ? "Voice story" : "Story") from \(story.createdAt.formatted(.dateTime.day().month(.abbreviated)))"
     }
 
     var body: some View {

@@ -52,15 +52,18 @@ struct InboxView: View {
                         Button("Approve all \(batch.count) new from \(batch.first?.authorName ?? "this relative")", systemImage: "checkmark.circle") {
                             approvingAll = true
                             Task {
-                                for item in batch where item.status == .waiting { _ = await sync.approve(item) }
+                                var approved = 0
+                                for item in batch where item.status == .waiting { if await sync.approve(item) == nil { approved += 1 } }
                                 approvingAll = false
-                                batchApproved += 1
+                                if approved > 0 { batchApproved += 1 }
                             }
                         }
                         .buttonStyle(GoldButtonStyle())
                         .disabled(sync.isSyncing || approvingAll)
                     }
-                    ForEach(waiting) { item in SuggestionCard(item: item) { decline(item) } }
+                    ForEach(waiting) { item in
+                        SuggestionCard(item: item, onDecline: { decline(item) }, onApproved: { batchApproved += 1 })
+                    }
                 } else {
                     Text("What you've suggested to the keeper.").font(.subheadline).foregroundStyle(Palette.muted)
                     if sent.isEmpty { EmptyStateView(symbol: "paperplane", title: "Nothing sent yet", message: "Add a story, photo or detail and it comes here until the keeper approves it.") }
@@ -129,7 +132,8 @@ struct SuggestionCard: View {
     let item: SuggestionItem
     var onDecline: (() -> Void)? = nil
     @State private var editing = false
-    @State private var approvedTick = 0
+    /// Called after a successful approval; the Inbox plays the haptic, since this card leaves the list.
+    var onApproved: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -168,12 +172,11 @@ struct SuggestionCard: View {
                     if let onDecline { onDecline() } else { Task { await sync.decline(item) } }
                 }.buttonStyle(SecondaryButtonStyle())
                 if item.payload.map({ !$0.isDeletion }) == true { Button("Edit") { editing = true }.buttonStyle(SecondaryButtonStyle()) }
-                Button("Approve") { Task { if await sync.approve(item) == nil { approvedTick += 1 } } }.buttonStyle(GoldButtonStyle())
+                Button("Approve") { Task { if await sync.approve(item) == nil { onApproved?() } } }.buttonStyle(GoldButtonStyle())
             }
             .disabled(sync.isSyncing)
         }
         .cardStyle()
-        .sensoryFeedback(.success, trigger: approvedTick)
         .sheet(isPresented: $editing) {
             if let p = item.payload { NavigationStack { SuggestionEditView(item: item, payload: p) } }
         }

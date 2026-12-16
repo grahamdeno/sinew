@@ -31,7 +31,7 @@ struct JoinFamilyView: View {
                 }
             }
             if !SyncEngine.isAvailable {
-                Text("Family sharing is coming soon. Everything stays on this iPhone for now.").foregroundStyle(Palette.muted)
+                Text("Joining a family isn't available in this version. Everything stays on this iPhone.").foregroundStyle(Palette.muted)
             }
             if let error = error ?? sync.lastError { Text(error).foregroundStyle(Palette.error) }
         }

@@ -29,7 +29,7 @@ struct MembersView: View {
     var body: some View {
         Form {
             if !SyncEngine.isAvailable {
-                Section { Text("Family sharing is coming soon. Everything stays on this iPhone for now.") }
+                Section { Text("Everything stays on this iPhone.") }
                 sharingIDSection
             } else if app.link == nil {
                 Section {

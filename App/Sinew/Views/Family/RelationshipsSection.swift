@@ -243,7 +243,8 @@ struct LinkExistingSheet: View {
 
     /// Linking two people as brother or sister when neither has a parent recorded.
     private var needsParent: Bool {
-        guard relation == .sibling, let other = otherID else { return false }
+        // Keeper only: a contributor's three suggestions could be approved apart, leaving links to nobody.
+        guard app.isKeeper, relation == .sibling, let other = otherID else { return false }
         let graph = FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data))
         return graph.familyParents(of: other).isEmpty && graph.familyParents(of: person.id).isEmpty
     }
@@ -265,10 +266,15 @@ struct LinkExistingSheet: View {
             // Brothers and sisters share parents. Copy them only to whichever of the two has none recorded, so
             // nobody ends up with more than two parents.
             let theirs = graph.familyParents(of: other), mine = graph.familyParents(of: person.id)
-            if theirs.isEmpty && mine.isEmpty {
+            if theirs.isEmpty && mine.isEmpty && !app.isKeeper {
+                app.banner = "Add a parent to either of them first, then link them as brother or sister."
+                return
+            } else if theirs.isEmpty && mine.isEmpty {
                 let first = parentName.trimmingCharacters(in: .whitespaces)
                 guard !first.isEmpty else { return }
-                let parent = PersonData(givenName: first, familyName: person.familyName, side: person.side)
+                // Kept as private as either child; no last name guessed (it often differs).
+                let otherPrivate = people.first { $0.id == other }?.data.isPrivate ?? false
+                let parent = PersonData(givenName: first, side: person.side, isPrivate: person.isPrivate || otherPrivate)
                 payloads = [.person(parent),
                             .relationship(RelationshipData(fromID: parent.id, toID: person.id, kind: .parent)),
                             .relationship(RelationshipData(fromID: parent.id, toID: other, kind: .parent))]
