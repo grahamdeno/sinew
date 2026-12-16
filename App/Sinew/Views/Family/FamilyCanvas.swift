@@ -86,6 +86,9 @@ struct FamilyCanvas: View {
     private func person(_ id: UUID) -> PersonData? { graph.people[id] }
     /// A family line picked from the chips above the tree; people outside it fade (their tags still say which line).
     @State private var lineFilter: Side?
+    /// People already drawn, and those just added, which spring into place once.
+    @State private var seen: Set<UUID> = []
+    @State private var fresh: Set<UUID> = []
 
     private func faded(_ p: PersonData) -> Bool {
         guard let lineFilter else { return false }
@@ -126,6 +129,11 @@ struct FamilyCanvas: View {
             .accessibilityAction(named: "Zoom in") { zoom = min(zoom * 1.25, 1.8) }
             .accessibilityAction(named: "Zoom out") { zoom = max(zoom / 1.25, 0.6) }
             .onChange(of: focusID) { pendingCentre = true }
+            .onAppear { seen = Set(people.map(\.id)) }
+            .onChange(of: people.map(\.id)) { _, ids in
+                fresh = Set(ids).subtracting(seen)
+                seen.formUnion(ids)
+            }
             // Centre once the new layout has placed the person (rects come from the current layout).
             .onChange(of: rects["centre:\(focus.id)"]) { if pendingCentre { centre(animated: true) } }
             .onChange(of: viewport) { if pendingCentre { centre(animated: false) } }
@@ -176,6 +184,7 @@ struct FamilyCanvas: View {
         case .person(let p, let note):
             PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id]) { tapped(p.id) }
                 .opacity(faded(p) ? 0.35 : 1)
+                .modifier(SpringIn(active: fresh.contains(p.id) && !reduceMotion))
                 .contextMenu { Button("Open \(p.givenName)'s page", systemImage: "person.text.rectangle") { onOpen(p.id) } }
                 .accessibilityAction(named: "Open their page") { onOpen(p.id) }
                 .treeNode(n.key)
@@ -615,5 +624,25 @@ struct EmptyBox: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(detail.isEmpty ? title : "\(title), \(detail)")
+    }
+}
+
+/// A person who was just added grows out of the spot where the dashed box was, once. Off with Reduce Motion.
+private struct SpringIn: ViewModifier {
+    let active: Bool
+    @State private var scale: CGFloat = 1
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(scale)
+            .onAppear { if active { pop() } }
+            .onChange(of: active) { _, on in if on { pop() } }
+    }
+
+    private func pop() {
+        scale = 0.6
+        DispatchQueue.main.async {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { scale = 1 }
+        }
     }
 }

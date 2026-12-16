@@ -15,6 +15,10 @@ struct TreeView: View {
     @State private var openID: UUID?
     @State private var showEveryone = false
     @State private var searchFirst = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// At accessibility text sizes the Family tab is a list of generations; the drawn tree is one tap away.
+    @State private var drawnAnyway = false
+    private var showList: Bool { typeSize.isAccessibilitySize && !drawnAnyway }
     @State private var naming: PersonData?
     @State private var inviting = false
 
@@ -35,7 +39,12 @@ struct TreeView: View {
 
     var body: some View {
         Group {
-            if let rootID {
+            if let rootID, showList {
+                EveryoneList(rootID: rootID, embedded: true) { id in
+                    focusID = id
+                    drawnAnyway = true
+                } onOpen: { id in openID = id }
+            } else if let rootID {
                 FamilyCanvas(people: people.map(\.data), graph: graph, rootID: rootID, portraits: portraits,
                              focusID: Binding(get: { focusID ?? rootID }, set: { focusID = $0 }),
                              onAdd: { slot in quickAdd = QuickAddTarget(anchor: slot.anchor, relation: slot.relation, options: slot.options) },
@@ -78,6 +87,12 @@ struct TreeView: View {
             }
         }
         .toolbar {
+            if typeSize.isAccessibilitySize && rootID != nil {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(drawnAnyway ? "List" : "Tree") { drawnAnyway.toggle() }
+                        .accessibilityLabel(drawnAnyway ? "Show as a list" : "Show the drawn tree")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 if app.isKeeper {
                     Button { inviting = true } label: { Text("Invite").fontWeight(.semibold) }
@@ -132,6 +147,9 @@ struct EveryoneList: View {
     @Query private var photos: [PhotoItem]
     let rootID: UUID?
     var startSearching = false
+    /// Shown in place of the drawn tree (large text): no title, search or toolbar of its own.
+    var embedded = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     let onShow: (UUID) -> Void
     let onOpen: (UUID) -> Void
     @State private var search = ""
@@ -160,6 +178,39 @@ struct EveryoneList: View {
     }
 
     var body: some View {
+        if embedded {
+            list
+        } else {
+            list
+                .searchable(text: $search, isPresented: $searching, prompt: "Search the family")
+                // Activating search while the sheet is still sliding up is ignored, so wait for it to settle.
+                .task {
+                    guard startSearching else { return }
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard !Task.isCancelled else { return }
+                    searching = true
+                }
+                .navigationTitle("Everyone")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if app.canEdit {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { adding = true } label: { Label("Add someone", systemImage: "person.badge.plus") }
+                        }
+                    }
+                }
+                .sheet(isPresented: $adding) { NavigationStack { PersonEditor(original: nil) } }
+        }
+    }
+
+    @ViewBuilder private func card(_ p: Person, wide: Bool) -> some View {
+        Button { onOpen(p.id) } label: { PersonCard(person: p, isRoot: p.id == rootID, fillsWidth: wide) }
+            .buttonStyle(.plain)
+            .accessibilityAction(named: "Show in the tree") { onShow(p.id) }
+            .contextMenu { Button("Show in the tree", systemImage: "tree") { onShow(p.id) } }
+    }
+
+    private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
@@ -177,14 +228,12 @@ struct EveryoneList: View {
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel(text: label(row.id))
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(row.members) { p in
-                                    Button { onOpen(p.id) } label: { PersonCard(person: p, isRoot: p.id == rootID) }
-                                        .buttonStyle(.plain)
-                                        .accessibilityAction(named: "Show in the tree") { onShow(p.id) }
-                                        .contextMenu { Button("Show in the tree", systemImage: "tree") { onShow(p.id) } }
-                                }
+                        if typeSize.isAccessibilitySize {
+                            // Large text: one person per row, full width, nothing cut off.
+                            VStack(spacing: 10) { ForEach(row.members) { card($0, wide: true) } }
+                        } else {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 10) { ForEach(row.members) { card($0, wide: false) } }
                             }
                         }
                     }
@@ -193,24 +242,6 @@ struct EveryoneList: View {
             .padding(20)
         }
         .screenBackground()
-        .searchable(text: $search, isPresented: $searching, prompt: "Search the family")
-        // Activating search while the sheet is still sliding up is ignored, so wait for it to settle.
-        .task {
-            guard startSearching else { return }
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            searching = true
-        }
-        .navigationTitle("Everyone")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if app.canEdit {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { adding = true } label: { Label("Add someone", systemImage: "person.badge.plus") }
-                }
-            }
-        }
-        .sheet(isPresented: $adding) { NavigationStack { PersonEditor(original: nil) } }
     }
 
     private func label(_ gen: Int) -> String {
@@ -232,6 +263,8 @@ struct PersonCard: View {
     @EnvironmentObject private var app: AppState
     let person: Person
     var isRoot = false
+    /// Large text: the card takes the row's full width instead of a fixed 132 points.
+    var fillsWidth = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -245,7 +278,8 @@ struct PersonCard: View {
             if !person.familyName.isEmpty { Text(person.familyName).font(.caption).foregroundStyle(Palette.muted).lineLimit(1) }
             Text(person.lifespan.isEmpty ? " " : person.lifespan).font(.caption).foregroundStyle(Palette.muted)
         }
-        .frame(width: 132, alignment: .leading)
+        .frame(width: fillsWidth ? nil : 132, alignment: .leading)
+        .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
         .padding(12)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(isRoot ? Palette.antiqueGold : .clear, lineWidth: 2))
