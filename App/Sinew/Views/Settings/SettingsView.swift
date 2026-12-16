@@ -34,7 +34,7 @@ struct SettingsView: View {
                         .onSubmit { saveFamilyName() }
                     NavigationLink("Family lines (\(app.lines.count))") { FamilyLinesView() }
                     // Moved here from the tree's + menu: the tree's dashed boxes are the everyday way to add.
-                    NavigationLink("Build my tree with questions") { FamilyInterviewView() }
+                    NavigationLink("Build my tree with questions") { FamilyInterviewView(pushed: true) }
                 }
                 Section { NavigationLink("Family sharing") { MembersView() } }
             } else if let link = app.link {

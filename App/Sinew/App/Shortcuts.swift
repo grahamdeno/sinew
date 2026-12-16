@@ -6,6 +6,12 @@ import SwiftUI
 final class QuickActions: ObservableObject {
     static let shared = QuickActions()
     @Published var recordStory = false
+
+    /// True when a sheet or other screen is already shown over the tabs.
+    static var somethingPresented: Bool {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).contains { $0.isKeyWindow && $0.rootViewController?.presentedViewController != nil }
+    }
 }
 
 /// "Record a story": opens Sinew straight to the recorder. Nothing is read or sent; the app just opens.

@@ -7,6 +7,8 @@ import SwiftUI
 struct FamilyInterviewView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
+    /// Opened from Settings (pushed) rather than as a sheet: the back button replaces Close.
+    var pushed = false
     @Query private var storedPeople: [Person]
     @Query private var storedRelationships: [Relationship]
 
@@ -56,7 +58,9 @@ struct FamilyInterviewView: View {
         .navigationTitle("Build your tree")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button(current == nil ? "Close" : "Finish later") { dismiss() } }
+            if !pushed {
+                ToolbarItem(placement: .cancellationAction) { Button(current == nil ? "Close" : "Finish later") { dismiss() } }
+            }
         }
         .onAppear {
             guard !loaded else { return }
@@ -127,7 +131,7 @@ struct FamilyInterviewView: View {
 
     private var finished: some View {
         VStack(spacing: 16) {
-            Image(systemName: "tree").font(.system(size: 44)).foregroundStyle(Palette.mulberry).accessibilityHidden(true)
+            Image(systemName: "tree").font(.system(size: 44)).foregroundStyle(Palette.mulberryInk).accessibilityHidden(true)
             Text("Your tree is started").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
             Text(addedCount == 0 ? "Nothing new was added. You can run this again any time from the Family tab."
                  : "\(addedCount) \(addedCount == 1 ? "person" : "people") added and linked. To keep going, open anyone in the tree and use + Parent, + Partner, + Child or + Sibling.")

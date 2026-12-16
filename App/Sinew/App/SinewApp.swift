@@ -13,7 +13,7 @@ struct SinewApp: App {
                 .environmentObject(app.lock)
                 .environmentObject(app.sync)
                 .modelContainer(app.container)
-                .tint(Palette.mulberry)
+                .tint(Palette.mulberryInk)
                 // Follows the system: Heirloom Linen in light mode, Night Plum in dark (Palette tokens adapt).
         }
         .onChange(of: scenePhase) { _, phase in

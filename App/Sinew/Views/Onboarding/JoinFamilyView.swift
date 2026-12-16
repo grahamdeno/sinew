@@ -72,7 +72,7 @@ struct JoinWaitingView: View {
     var body: some View {
         VStack(spacing: 18) {
             Spacer()
-            ProgressView().tint(Palette.mulberry)
+            ProgressView().tint(Palette.mulberryInk)
             Text("Waiting for the keeper").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
             Text("The keeper's iPhone shows your name. Once they tap Add, the family record appears here.")
                 .multilineTextAlignment(.center).foregroundStyle(Palette.muted)

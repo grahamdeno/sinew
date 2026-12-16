@@ -84,6 +84,7 @@ struct InboxView: View {
                 }
                 .padding(.horizontal, Space.l).padding(.vertical, Space.s)
                 .task(id: item.suggestionID) {
+                    guard !UndoBar.needsMoreTime else { return } // sent when they leave the Inbox
                     try? await Task.sleep(for: .seconds(5))
                     guard !Task.isCancelled, pendingDecline?.suggestionID == item.suggestionID else { return }
                     finishDecline()

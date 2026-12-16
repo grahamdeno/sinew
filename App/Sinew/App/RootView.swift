@@ -42,6 +42,13 @@ struct InviteBox: Identifiable {
 struct MainTabs: View {
     @EnvironmentObject private var app: AppState
     @ObservedObject private var quick = QuickActions.shared
+    @State private var recordingStory = false
+
+    private func takeQuickAction(_ on: Bool) {
+        guard on else { return }
+        quick.recordStory = false
+        if app.canEdit && !app.showRecoveryCode && !QuickActions.somethingPresented { recordingStory = true }
+    }
     @Query private var suggestions: [SuggestionItem]
 
     private var waiting: Int { suggestions.filter { $0.isIncoming && $0.status == .waiting }.count }
@@ -61,10 +68,11 @@ struct MainTabs: View {
                 .badge(app.isKeeper ? waiting : 0)
         }
         // "Record a story" from Siri, Spotlight or the Action button. Viewers can't add, so it just opens the app.
-        .sheet(isPresented: Binding(get: { quick.recordStory && app.canEdit }, set: { quick.recordStory = $0 })) {
-            NavigationStack { StoryEditor(about: []) }
-        }
-        .onChange(of: quick.recordStory) { _, on in if on && !app.canEdit { quick.recordStory = false } }
+        .sheet(isPresented: $recordingStory) { NavigationStack { StoryEditor(about: []) } }
+        // The request is taken once and cleared at once, so it never pops up later. If another sheet is already
+        // open, the app simply opens where it was.
+        .onChange(of: quick.recordStory) { _, on in takeQuickAction(on) }
+        .onAppear { takeQuickAction(quick.recordStory) }
         .sheet(isPresented: $app.showRecoveryCode) {
             NavigationStack {
                 RecoveryCodeView(code: app.vault?.recoveryCode ?? "") {

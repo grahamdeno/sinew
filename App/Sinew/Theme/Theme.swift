@@ -28,6 +28,10 @@ enum Palette {
     static let sageTint = Color(light: 0xE6EDE3, dark: 0x27322A)
     static let rosewoodTint = Color(light: 0xFAEEF0, dark: 0x40232A)
     static let lineMulberryInk = Color(light: 0x6E3A63, dark: 0xD7A9CC)
+    /// Mulberry as text, icons and the app tint. `mulberry` is for fills under white text only.
+    static let mulberryInk = Color(light: 0x6E3A63, dark: 0xD7A9CC)       // 8.9:1 on Night Plum
+    /// The error banner's fill: the same red in both modes, with white text (6.5:1).
+    static let errorSurface = Color(hex: 0xB3261E)
 
     /// Plum panels with white text (banners, the Vault scan card, the family card). Same hue in both modes,
     /// a step lighter in dark so the panel still stands off the background.

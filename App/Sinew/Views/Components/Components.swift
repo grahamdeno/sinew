@@ -195,7 +195,7 @@ struct PeoplePicker: View {
                     Text(p.fullName).foregroundStyle(Palette.ink)
                     SideTag(side: p.side)
                     Spacer()
-                    if selection.contains(p.id) { Image(systemName: "checkmark").foregroundStyle(Palette.mulberry) }
+                    if selection.contains(p.id) { Image(systemName: "checkmark").foregroundStyle(Palette.mulberryInk) }
                 }
             }
             .accessibilityAddTraits(selection.contains(p.id) ? .isSelected : [])
@@ -231,7 +231,7 @@ struct BannerView: View {
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18).padding(.vertical, 12)
-            .background(isError ? Color(hex: 0xB3261E) : Palette.brandSurface,
+            .background(isError ? Palette.errorSurface : Palette.brandSurface,
                         in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
             .padding(.horizontal, 20)
             .accessibilityAddTraits(.isStaticText)
@@ -243,6 +243,10 @@ struct BannerView: View {
 struct UndoBar: View {
     let text: String
     let onUndo: () -> Void
+
+    /// People using VoiceOver or Switch Control need longer than a few seconds to reach Undo.
+    static var needsMoreTime: Bool { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
+
     var body: some View {
         HStack(spacing: Space.m) {
             Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.white)

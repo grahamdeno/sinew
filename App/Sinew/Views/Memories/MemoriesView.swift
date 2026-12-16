@@ -135,7 +135,7 @@ struct StoryRow: View {
                         Label(player.playingID == audio ? "Stop" : "Listen", systemImage: player.playingID == audio ? "stop.fill" : "play.fill")
                             .frame(minHeight: 44)
                     }
-                    .buttonStyle(.bordered).tint(Palette.mulberry)
+                    .buttonStyle(.bordered).tint(Palette.mulberryInk)
                 }
                 Spacer()
                 if app.canEdit {

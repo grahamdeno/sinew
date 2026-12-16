@@ -31,7 +31,7 @@ struct HealthView: View {
                             ForEach(coreAndChildren) { p in
                                 Button { rootID = p.id } label: { Text(p.givenName).frame(minWidth: 44, minHeight: 44) }
                                     .buttonStyle(.bordered)
-                                    .tint(p.id == root ? Palette.mulberry : Palette.muted)
+                                    .tint(p.id == root ? Palette.mulberryInk : Palette.muted)
                                     .accessibilityAddTraits(p.id == root ? .isSelected : [])
                             }
                         }

@@ -42,7 +42,7 @@ struct RelationshipsSection: View {
                                 if app.isKeeper { remove(r) } else { removing = r }
                             }
                         } label: {
-                            Text("Change").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                            Text("Change").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
                                 .frame(minWidth: 64, minHeight: 44).contentShape(Rectangle())
                         }
                         .accessibilityLabel("Change link with \(otherName(r))")
@@ -54,6 +54,8 @@ struct RelationshipsSection: View {
             if let r = undoable {
                 UndoBar(text: "Link with \(otherName(r)) removed") { restore(r) }
                     .task(id: r.id) {
+                        // With VoiceOver or Switch Control the bar stays until it is used or the screen is left.
+                        guard !UndoBar.needsMoreTime else { return }
                         try? await Task.sleep(for: .seconds(6))
                         if !Task.isCancelled, undoable?.id == r.id { undoable = nil }
                     }
@@ -61,7 +63,7 @@ struct RelationshipsSection: View {
             if app.canEdit {
                 Button { linking = true } label: {
                     Label("Link to someone in the tree", systemImage: "link.badge.plus")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberry)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -93,7 +95,7 @@ struct RelationshipsSection: View {
         undoable = nil
         var copy = r
         copy.id = UUID()
-        Task { _ = await app.commit(.relationship(copy), quiet: true); app.banner = "Link put back." }
+        Task { if await app.commit(.relationship(copy), quiet: true) { app.banner = "Link put back." } }
     }
 
     // MARK: Wording
@@ -168,8 +170,12 @@ struct LinkExistingSheet: View {
     @State private var ended = false
     @State private var search = ""
 
-    init(person: PersonData, relation: AddRelation = .parent, otherID: UUID? = nil) {
+    /// Called after the link (or the contributor's suggestion of it) was saved.
+    var onLinked: (() -> Void)? = nil
+
+    init(person: PersonData, relation: AddRelation = .parent, otherID: UUID? = nil, onLinked: (() -> Void)? = nil) {
         self.person = person
+        self.onLinked = onLinked
         _relation = State(initialValue: relation)
         _otherID = State(initialValue: otherID)
     }
@@ -197,7 +203,7 @@ struct LinkExistingSheet: View {
                         HStack {
                             Text(p.fullName).foregroundStyle(Palette.ink)
                             Spacer()
-                            if otherID == p.id { Image(systemName: "checkmark").foregroundStyle(Palette.mulberry) }
+                            if otherID == p.id { Image(systemName: "checkmark").foregroundStyle(Palette.mulberryInk) }
                         }
                         .frame(minHeight: 44).contentShape(Rectangle())
                     }
@@ -266,6 +272,7 @@ struct LinkExistingSheet: View {
         if await app.commitAll(payloads) {
             let name = people.first { $0.id == other }?.givenName ?? "them"
             app.banner = "\(person.givenName) linked to \(name)."
+            onLinked?()
             dismiss()
         }
     }

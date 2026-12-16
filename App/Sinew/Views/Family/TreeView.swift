@@ -70,7 +70,8 @@ struct TreeView: View {
                     .overlay(Capsule().stroke(Palette.divider))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Search the family")
+                .accessibilityLabel("Search \(people.count) people")
+                .accessibilityInputLabels(["Search", "Search the family", "Search \(people.count) people"])
                 .accessibilityHint("Shows everyone as a list")
                 .padding(.horizontal, Space.l)
                 .padding(.vertical, Space.s)
@@ -172,7 +173,7 @@ struct EveryoneList: View {
                     ForEach(app.lines) { Text($0.name).tag(Side?.some($0.id)) }
                 }
                 .pickerStyle(.menu)
-                .tint(Palette.mulberry)
+                .tint(Palette.mulberryInk)
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel(text: label(row.id))
@@ -193,7 +194,12 @@ struct EveryoneList: View {
         }
         .screenBackground()
         .searchable(text: $search, isPresented: $searching, prompt: "Search the family")
-        .onAppear { if startSearching { searching = true } }
+        // Activating search while the sheet is still sliding up is ignored, so wait for it to settle.
+        .task {
+            guard startSearching else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            searching = true
+        }
         .navigationTitle("Everyone")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

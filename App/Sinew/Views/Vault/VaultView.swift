@@ -53,7 +53,7 @@ struct VaultView: View {
                         let count = documents.filter { $0.category == c }.count
                         Button { category = c } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                Image(systemName: c.symbol).foregroundStyle(Palette.mulberry)
+                                Image(systemName: c.symbol).foregroundStyle(Palette.mulberryInk)
                                 Text(c.label).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).multilineTextAlignment(.leading)
                                 Text("\(count) document\(count == 1 ? "" : "s")").font(.caption).foregroundStyle(Palette.muted)
                             }
@@ -88,35 +88,62 @@ struct VaultView: View {
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             Task {
-                var images: [UIImage] = []
-                for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) { images.append(image) }
-                }
+                var datas: [Data] = []
+                for item in items { if let data = try? await item.loadTransferable(type: Data.self) { datas.append(data) } }
                 photoItems = []
-                seal(VaultView.pdf(from: images))
+                let made = await Task.detached(priority: .userInitiated) {
+                    VaultView.pdf(from: datas.compactMap { UIImage(data: $0).map(VaultView.downscaled) })
+                }.value
+                seal(made)
             }
         }
     }
 
     /// A PDF is kept as it is; an image becomes a one-page PDF. Either way it is sealed like a scan.
     private func importFile(_ url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 50_000_000 else {
-            app.errorBanner = "That file is too large (50 MB at most)."
-            return
-        }
-        guard let data = try? Data(contentsOf: url) else { app.errorBanner = "That file couldn't be opened."; return }
-        if let pdf = PDFDocument(data: data), pdf.pageCount > 0 {
-            seal((data, pdf.pageCount))
-        } else if let image = UIImage(data: data) {
-            seal(VaultView.pdf(from: [image]))
-        } else {
-            app.errorBanner = "That file isn't a PDF or a picture."
+        Task {
+            // Read and convert off the main thread; the result comes back here to be sealed.
+            let outcome: Result<(data: Data, pages: Int), ImportProblem> = await Task.detached(priority: .userInitiated) {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= VaultView.maxBytes else {
+                    return .failure(.tooLarge)
+                }
+                guard let data = try? Data(contentsOf: url) else { return .failure(.unreadable) }
+                if let pdf = PDFDocument(data: data), pdf.pageCount > 0 { return .success((data, pdf.pageCount)) }
+                if let image = UIImage(data: data), let made = VaultView.pdf(from: [VaultView.downscaled(image)]) {
+                    return .success(made)
+                }
+                return .failure(.notPDFOrPicture)
+            }.value
+            switch outcome {
+            case .success(let made): seal(made)
+            case .failure(.tooLarge): app.errorBanner = "That file is too large (50 MB at most)."
+            case .failure(.unreadable): app.errorBanner = "That file couldn't be opened."
+            case .failure(.notPDFOrPicture): app.errorBanner = "That file isn't a PDF or a picture."
+            }
         }
     }
 
+    enum ImportProblem: Error { case tooLarge, unreadable, notPDFOrPicture }
+    nonisolated static let maxBytes = 50_000_000
+
+    /// Pictures become pages at most 2,000 pixels on the long edge, so 20 photos stay a sensible size.
+    nonisolated static func downscaled(_ image: UIImage) -> UIImage {
+        let longEdge = max(image.size.width, image.size.height) * image.scale
+        guard longEdge > 2000 else { return image }
+        let factor = 2000 / longEdge
+        let size = CGSize(width: image.size.width * image.scale * factor, height: image.size.height * image.scale * factor)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+    }
+
     private func seal(_ made: (data: Data, pages: Int)?) {
+        if let made, made.data.count > VaultView.maxBytes {
+            app.errorBanner = "Those pages are too large together (50 MB at most). Try fewer at a time."
+            return
+        }
         guard let made, made.pages > 0, let id = try? AttachmentStore.shared.save(made.data) else {
             app.errorBanner = "Those pages couldn't be added."
             return
@@ -125,7 +152,7 @@ struct VaultView: View {
     }
 
     /// One page per picture, in the order chosen.
-    static func pdf(from images: [UIImage]) -> (data: Data, pages: Int)? {
+    nonisolated static func pdf(from images: [UIImage]) -> (data: Data, pages: Int)? {
         let pdf = PDFDocument()
         for image in images { if let page = PDFPage(image: image) { pdf.insert(page, at: pdf.pageCount) } }
         guard pdf.pageCount > 0, let data = pdf.dataRepresentation() else { return nil }
@@ -162,7 +189,7 @@ struct DocumentRow: View {
     var body: some View {
         Button { viewing = true } label: {
             HStack(spacing: 12) {
-                Image(systemName: document.category.symbol).font(.title3).foregroundStyle(Palette.mulberry)
+                Image(systemName: document.category.symbol).font(.title3).foregroundStyle(Palette.mulberryInk)
                     .frame(width: 40, height: 40).background(Palette.plumTint, in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(document.title.isEmpty ? "\(document.category.label) document" : document.title).font(.headline).foregroundStyle(Palette.ink)

@@ -23,6 +23,8 @@ struct QuickAddSheet: View {
     /// A typed name that matches someone already in the tree: link them instead of adding a second copy.
     @State private var linkingMatch: MatchLink?
     @State private var lastMatch: MatchLink?
+    /// Set by the link sheet once the link (or a contributor's suggestion of it) is saved.
+    @State private var matchLinked = false
 
     struct MatchLink: Identifiable { let id = UUID(); let entryID: UUID; let personID: UUID }
 
@@ -31,7 +33,8 @@ struct QuickAddSheet: View {
         let given = entry.givenName.trimmingCharacters(in: .whitespaces)
         guard given.count >= 2 else { return [] }
         let family = entry.familyName.trimmingCharacters(in: .whitespaces)
-        let linked = Set(graph.parents(of: anchor.id) + graph.children(of: anchor.id) + graph.partners(of: anchor.id))
+        let linked = Set(graph.parents(of: anchor.id) + graph.children(of: anchor.id) + graph.partners(of: anchor.id)
+                         + graph.siblings(of: anchor.id))
         return people.filter { p in
             p.id != anchor.id && !linked.contains(p.id)
                 && p.givenName.range(of: given, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil
@@ -58,9 +61,8 @@ struct QuickAddSheet: View {
     private func dropLinkedEntries() {
         guard let m = lastMatch else { return }
         lastMatch = nil
-        let linked = Set(graph.parents(of: anchor.id) + graph.children(of: anchor.id) + graph.partners(of: anchor.id)
-                         + graph.siblings(of: anchor.id))
-        guard linked.contains(m.personID) else { return } // cancelled: keep what they typed
+        guard matchLinked else { return } // cancelled: keep what they typed
+        matchLinked = false
         entries.removeAll { $0.id == m.entryID }
         if entries.isEmpty { entries = [QuickEntry()] }
         if filled.isEmpty { dismiss() }
@@ -93,7 +95,7 @@ struct QuickAddSheet: View {
                                 Label("Already in the tree? Link \(match.fullName)\(match.lifespan.isEmpty ? "" : " (\(match.lifespan))")",
                                       systemImage: "link")
                                     .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Palette.mulberry)
+                                    .foregroundStyle(Palette.mulberryInk)
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
@@ -172,7 +174,7 @@ struct QuickAddSheet: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         }
         .sheet(item: $linkingMatch, onDismiss: dropLinkedEntries) { m in
-            NavigationStack { LinkExistingSheet(person: anchor, relation: relation, otherID: m.personID) }
+            NavigationStack { LinkExistingSheet(person: anchor, relation: relation, otherID: m.personID) { matchLinked = true } }
                 .presentationDetents([.medium, .large])
         }
         .bottomAction(app.role == .contributor ? "Suggest" : "Save",
@@ -363,7 +365,7 @@ struct AddRelativesBar: View {
             }
             .frame(maxWidth: .infinity, minHeight: 52)
             .padding(.horizontal, 6)
-            .foregroundStyle(Palette.mulberry)
+            .foregroundStyle(Palette.mulberryInk)
             .background(Palette.plumTint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
         }
