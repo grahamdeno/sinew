@@ -12,6 +12,9 @@ struct PersonView: View {
     @Query(sort: \PhotoItem.createdAt, order: .reverse) private var photos: [PhotoItem]
     @Query private var documents: [DocumentItem]
     @Query private var conditions: [Condition]
+    @Query private var members: [MemberProfile]
+    @EnvironmentObject private var sync: SyncEngine
+    @State private var inviting = false
     @State private var editing = false
     @State private var addingStory = false
     @State private var addingCondition = false
@@ -35,6 +38,11 @@ struct PersonView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header(person)
+                    if canInvite(person) {
+                        // Invite starts from the person: their name and family line are already chosen.
+                        Button("Invite \(person.givenName) to the family", systemImage: "person.badge.plus") { inviting = true }
+                            .buttonStyle(SecondaryButtonStyle())
+                    }
                     if app.canEdit {
                         AddRelativesBar { addingRelative = $0 }
                     }
@@ -61,6 +69,18 @@ struct PersonView: View {
                 }
             }
             .sheet(isPresented: $editing) { NavigationStack { PersonEditor(original: person.data) } }
+            .sheet(isPresented: $inviting) {
+                // Same rule as the tree's Invite: straight to the code once sharing is set up and the recovery code is saved;
+                // otherwise Family sharing walks through those steps first.
+                if SyncEngine.isAvailable, app.link != nil, app.recoveryCodeSaved, !sync.needsReclaim() {
+                    NavigationStack { InviteView(personID: personID) }
+                } else {
+                    NavigationStack {
+                        MembersView()
+                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inviting = false } } }
+                    }
+                }
+            }
             .sheet(item: $addingRelative) { r in NavigationStack { QuickAddSheet(anchor: person.data, relation: r) } }
             .sheet(isPresented: $addingStory) { NavigationStack { StoryEditor(about: [personID]) } }
             .sheet(isPresented: $addingCondition) { NavigationStack { ConditionEditor(original: nil, personID: personID) } }
@@ -94,6 +114,11 @@ struct PersonView: View {
         } else {
             EmptyStateView(symbol: "person.crop.circle.badge.questionmark", title: "Not found", message: "This person was removed.")
         }
+    }
+
+    /// The keeper can invite a living relative who isn't a member yet (not themselves).
+    private func canInvite(_ p: Person) -> Bool {
+        app.isKeeper && p.isLiving && p.id != app.keeperPersonID && !members.contains { $0.personID == p.id }
     }
 
     private func header(_ p: Person) -> some View {

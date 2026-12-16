@@ -186,6 +186,23 @@ struct InviteView: View {
     @State private var invite: Invite?
     @State private var candidates: [SyncEngine.JoinCandidate] = []
     @State private var error: String?
+    /// Set when the invite starts from a person's page.
+    private let presetPersonID: UUID?
+
+    init(personID: UUID? = nil) {
+        presetPersonID = personID
+        _personID = State(initialValue: personID)
+    }
+
+    /// Turns on the chosen person's own family line, and turns off a line that only an earlier choice turned on.
+    private func applyAutoLine(for id: UUID?) {
+        if let auto = autoLine { shared.remove(auto); autoLine = nil }
+        if let side = people.first(where: { $0.id == id })?.side, app.lines.contains(where: { $0.id == side }),
+           !shared.contains(side) {
+            shared.insert(side)
+            autoLine = side
+        }
+    }
 
     var body: some View {
         Form {
@@ -240,7 +257,7 @@ struct InviteView: View {
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
-        .navigationTitle("Invite a relative")
+        .navigationTitle(people.first { $0.id == presetPersonID }.map { "Invite \($0.givenName)" } ?? "Invite a relative")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -257,16 +274,10 @@ struct InviteView: View {
                 .background(.bar)
             }
         }
-        .onChange(of: personID) { _, id in
-            // The person's own family line is the likely choice; it stays a toggle they can change. A line turned on
-            // only because of an earlier choice of person is turned off again, so a mistaken pick shares nothing.
-            if let auto = autoLine { shared.remove(auto); autoLine = nil }
-            if let side = people.first(where: { $0.id == id })?.side, app.lines.contains(where: { $0.id == side }),
-               !shared.contains(side) {
-                shared.insert(side)
-                autoLine = side
-            }
-        }
+        // The person's own family line is the likely choice; it stays a toggle they can change. A line turned on
+        // only because of an earlier choice of person is turned off again, so a mistaken pick shares nothing.
+        .onChange(of: personID) { _, id in applyAutoLine(for: id) }
+        .onAppear { if presetPersonID != nil && autoLine == nil && shared.isEmpty { applyAutoLine(for: presetPersonID) } }
         .task(id: invite?.inviteID) {
             guard let invite else { return }
             while !Task.isCancelled {
