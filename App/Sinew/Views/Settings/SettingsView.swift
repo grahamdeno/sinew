@@ -33,6 +33,8 @@ struct SettingsView: View {
                         .submitLabel(.done)
                         .onSubmit { saveFamilyName() }
                     NavigationLink("Family lines (\(app.lines.count))") { FamilyLinesView() }
+                    // Moved here from the tree's + menu: the tree's dashed boxes are the everyday way to add.
+                    NavigationLink("Build my tree with questions") { FamilyInterviewView() }
                 }
                 Section { NavigationLink("Family sharing") { MembersView() } }
             } else if let link = app.link {
@@ -141,7 +143,7 @@ struct PassDownView: View {
                     Button("Make the family book") { confirmBook = true }.buttonStyle(GoldButtonStyle())
                 }
                 .padding(18)
-                .background(Palette.plumNoir, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(Palette.brandSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
                 SectionLabel(text: "Recovery kit")
                 VStack(alignment: .leading, spacing: 10) {

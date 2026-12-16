@@ -140,11 +140,13 @@ struct PersonView: View {
             if myDocs.isEmpty { EmptyStateView(symbol: "doc", title: "No documents yet", message: "Papers scanned in the Vault and tagged with them show here.") }
             ForEach(myDocs) { d in DocumentRow(document: d) }
         case .health:
-            if app.canEdit {
+            if myConditions.isEmpty {
+                EmptyStateView(symbol: "heart.text.square", title: "No health entries", message: "Add what you know, even if it's uncertain.",
+                               actionTitle: app.canEdit ? "Add a health entry" : nil, actionSymbol: "plus") { addingCondition = true }
+            } else if app.canEdit {
                 Button("Add a health entry", systemImage: "plus") { addingCondition = true }
                     .buttonStyle(SecondaryButtonStyle())
             }
-            if myConditions.isEmpty { EmptyStateView(symbol: "heart.text.square", title: "No health entries", message: "Add what you know, even if it's uncertain.") }
             ForEach(myConditions) { c in ConditionRow(condition: c) }
         }
     }

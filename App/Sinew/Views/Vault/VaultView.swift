@@ -31,7 +31,7 @@ struct VaultView: View {
                             Spacer()
                         }
                         .padding(16)
-                        .background(Palette.plumNoir, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(Palette.brandSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     .disabled(!VNDocumentCameraViewController.isSupported)
                 }

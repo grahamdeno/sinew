@@ -60,7 +60,7 @@ struct RecoveryCodeView: View {
                     .foregroundStyle(Palette.ink)
                 Text(code)
                     .font(.system(.title3, design: .monospaced).weight(.semibold))
-                    .foregroundStyle(Palette.nightPlum)
+                    .foregroundStyle(Palette.ink)
                     .textSelection(.enabled)
                     .cardStyle(padding: 18)
                     .accessibilityLabel("Recovery code: \(code.map { String($0) }.joined(separator: " "))")

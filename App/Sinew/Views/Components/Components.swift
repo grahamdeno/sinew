@@ -34,18 +34,31 @@ struct AudienceLabel: View {
     }
 }
 
+/// An empty screen or section: what goes here, and (where there is one) the button that fills it.
 struct EmptyStateView: View {
     let symbol: String
     let title: String
     let message: String
+    var actionTitle: String? = nil
+    var actionSymbol: String? = nil
+    var action: (() -> Void)? = nil
+
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Space.m) {
             Image(systemName: symbol).font(.system(size: 36)).foregroundStyle(Palette.orchidMist)
                 .accessibilityHidden(true)
-            Text(title).font(Typeface.serif(22, relativeTo: .title2)).foregroundStyle(Palette.plumNoir)
+            Text(title).font(TypeRamp.heading).foregroundStyle(Palette.plumNoir)
+                .multilineTextAlignment(.center)
             Text(message).font(.subheadline).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+            if let actionTitle, let action {
+                Button(action: action) {
+                    if let actionSymbol { Label(actionTitle, systemImage: actionSymbol) } else { Text(actionTitle) }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.top, Space.s)
+            }
         }
-        .padding(32)
+        .padding(Space.xxl)
         .frame(maxWidth: .infinity)
     }
 }
@@ -213,7 +226,7 @@ struct BannerView: View {
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18).padding(.vertical, 12)
-            .background(Palette.plumNoir, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(Palette.brandSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .padding(.horizontal, 20)
             .accessibilityAddTraits(.isStaticText)
     }

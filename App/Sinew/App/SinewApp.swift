@@ -14,8 +14,7 @@ struct SinewApp: App {
                 .environmentObject(app.sync)
                 .modelContainer(app.container)
                 .tint(Palette.mulberry)
-                // Light only until a Night Plum dark theme exists: the fixed palette is unreadable on dark system rows.
-                .preferredColorScheme(.light)
+                // Follows the system: Heirloom Linen in light mode, Night Plum in dark (Palette tokens adapt).
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

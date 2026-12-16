@@ -51,7 +51,7 @@ private extension View {
 /// The family tree, drawn: portraits in boxes joined by lines, centred on one person. Grandparents and parents sit
 /// above, brothers and sisters to the left, partners to the right, children below grouped by their other parent.
 /// Every missing relative is an empty dashed box: tap it, type a name, and the person is added already linked.
-/// Tap anyone to centre the tree on them. Pinch or use the zoom buttons; drag to move around.
+/// Tap anyone to centre the tree on them. Pinch to zoom (zoom steps are accessibility actions); drag to move around.
 struct FamilyCanvas: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -113,7 +113,10 @@ struct FamilyCanvas: View {
                     .onEnded { v in zoom = min(max(zoom * v.magnification, 0.6), 1.8) }
             )
             .overlay(alignment: .topLeading) { topBar }
-            .overlay(alignment: .topTrailing) { zoomControls }
+            .overlay(alignment: .topTrailing) { centreButton }
+            // Pinch to zoom; the same steps are actions for VoiceOver and Switch Control, without buttons on screen.
+            .accessibilityAction(named: "Zoom in") { zoom = min(zoom * 1.25, 1.8) }
+            .accessibilityAction(named: "Zoom out") { zoom = max(zoom / 1.25, 0.6) }
             .onChange(of: focusID) { pendingCentre = true }
             // Centre once the new layout has placed the person (rects come from the current layout).
             .onChange(of: rects["centre:\(focus.id)"]) { if pendingCentre { centre(animated: true) } }
@@ -191,7 +194,7 @@ struct FamilyCanvas: View {
                 .buttonStyle(.plain)
             } else if app.canEdit && people.count < 4 {
                 // A first-week hint only; once the tree has a few people it gets out of the way.
-                Text("Tap + to add family. Tap anyone to move to them, tap again to open.")
+                Text("Tap a dashed box to add family. Tap anyone to move to them, tap again to open.")
                     .font(.caption).foregroundStyle(Palette.ink)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Palette.card.opacity(0.95), in: Capsule())
@@ -200,17 +203,12 @@ struct FamilyCanvas: View {
         .padding(12)
     }
 
-    private var zoomControls: some View {
-        VStack(spacing: 0) {
-            zoomButton("plus.magnifyingglass", "Zoom in") { zoom = min(zoom * 1.25, 1.8) }
-            Divider().frame(width: 30)
-            zoomButton("minus.magnifyingglass", "Zoom out") { zoom = max(zoom / 1.25, 0.6) }
-            Divider().frame(width: 30)
-            zoomButton("scope", "Centre on \(focus?.givenName ?? "them")") { zoom = 1; centre(animated: true) }
-        }
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Palette.divider))
-        .padding(12)
+    /// One control on the tree: put the person in the middle back in the middle, at normal size.
+    private var centreButton: some View {
+        zoomButton("scope", "Centre on \(focus?.givenName ?? "them")") { zoom = 1; centre(animated: true) }
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).stroke(Palette.divider))
+            .padding(Space.m)
     }
 
     private func zoomButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {

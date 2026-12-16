@@ -39,7 +39,9 @@ struct HealthView: View {
                 }
                 if patterns.isEmpty {
                     EmptyStateView(symbol: "heart.text.square", title: "No patterns yet",
-                                   message: "When two or more blood relatives share a kind of condition, it shows here.")
+                                   message: "When two or more blood relatives share a kind of condition, it shows here.",
+                                   actionTitle: conditions.isEmpty && app.canEdit && !people.isEmpty ? "Add the first health entry" : nil,
+                                   actionSymbol: "plus") { adding = true }
                 } else {
                     Text("\(patterns.count) pattern\(patterns.count == 1 ? "" : "s") across \(Set(patterns.flatMap(\.relativeIDs)).count) relatives' records")
                         .font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.plumNoir)

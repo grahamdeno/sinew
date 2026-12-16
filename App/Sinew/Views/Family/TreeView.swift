@@ -14,6 +14,7 @@ struct TreeView: View {
     @State private var focusID: UUID?
     @State private var openID: UUID?
     @State private var showEveryone = false
+    @State private var searchFirst = false
     @State private var naming: PersonData?
     @State private var inviting = false
 
@@ -42,25 +43,41 @@ struct TreeView: View {
                              onName: { naming = $0 })
             } else {
                 ScrollView {
-                    EmptyStateView(symbol: "tree", title: "Your tree starts here", message: "Add yourself, then parents and grandparents.")
-                        .padding(20)
+                    EmptyStateView(symbol: "tree", title: "Your tree starts here", message: "Add yourself, then parents and grandparents.",
+                                   actionTitle: app.canEdit ? "Add yourself" : nil, actionSymbol: "person.badge.plus") { adding = true }
+                        .padding(Space.l)
                 }
             }
         }
         .screenBackground()
         .navigationTitle(app.settingsData.familyName)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { showEveryone = true } label: { Label("Everyone", systemImage: "list.bullet") }
-                if app.canEdit {
-                    Menu {
-                        if app.isKeeper {
-                            Button("Build my tree with questions", systemImage: "questionmark.bubble") { app.showInterview = true }
-                        }
-                        Button("Add someone on their own", systemImage: "person.badge.plus") { adding = true }
-                    } label: { Label("Add", systemImage: "plus") }
+        // Find anyone from the bottom, where the thumb is. The list also holds "Add someone on their own".
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if rootID != nil {
+                Button { searchFirst = true; showEveryone = true } label: {
+                    HStack(spacing: Space.s) {
+                        Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                        Text("Search \(people.count) \(people.count == 1 ? "person" : "people")")
+                        Spacer()
+                        Image(systemName: "list.bullet").accessibilityHidden(true)
+                    }
+                    .font(.body)
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, Space.l)
+                    .frame(minHeight: 48)
+                    .background(Palette.card, in: Capsule())
+                    .overlay(Capsule().stroke(Palette.divider))
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Search the family")
+                .accessibilityHint("Shows everyone as a list")
+                .padding(.horizontal, Space.l)
+                .padding(.vertical, Space.s)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
                 if app.isKeeper {
                     Button { inviting = true } label: { Text("Invite").fontWeight(.semibold) }
                         .accessibilityLabel("Invite family")
@@ -80,9 +97,9 @@ struct TreeView: View {
                 }
             }
         }
-        .sheet(isPresented: $showEveryone) {
+        .sheet(isPresented: $showEveryone, onDismiss: { searchFirst = false }) {
             NavigationStack {
-                EveryoneList(rootID: rootID) { id in
+                EveryoneList(rootID: rootID, startSearching: searchFirst) { id in
                     showEveryone = false
                     focusID = id
                 } onOpen: { id in
@@ -100,10 +117,8 @@ struct TreeView: View {
             NavigationStack { QuickAddSheet(anchor: t.anchor, relation: t.relation, preset: t.options) }
                 .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $app.showInterview, onDismiss: {
-            // After the first relatives are in, ask for the recovery code once.
-            if app.isKeeper && !app.recoveryCodeSaved { app.showRecoveryCode = true }
-        }) { NavigationStack { FamilyInterviewView() } }
+        // Setup ends on the tree. The recovery code is asked for later, only before inviting or backing up.
+        .sheet(isPresented: $app.showInterview) { NavigationStack { FamilyInterviewView() } }
     }
 }
 
@@ -115,10 +130,13 @@ struct EveryoneList: View {
     @Query private var stories: [Story]
     @Query private var photos: [PhotoItem]
     let rootID: UUID?
+    var startSearching = false
     let onShow: (UUID) -> Void
     let onOpen: (UUID) -> Void
     @State private var search = ""
+    @State private var searching = false
     @State private var line: Side?
+    @State private var adding = false
 
     private var graph: FamilyGraph { FamilyGraph(people: people.map(\.data), relationships: relationships.map(\.data)) }
 
@@ -174,9 +192,18 @@ struct EveryoneList: View {
             .padding(20)
         }
         .screenBackground()
-        .searchable(text: $search, prompt: "Search the family")
+        .searchable(text: $search, isPresented: $searching, prompt: "Search the family")
+        .onAppear { if startSearching { searching = true } }
         .navigationTitle("Everyone")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if app.canEdit {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { adding = true } label: { Label("Add someone", systemImage: "person.badge.plus") }
+                }
+            }
+        }
+        .sheet(isPresented: $adding) { NavigationStack { PersonEditor(original: nil) } }
     }
 
     private func label(_ gen: Int) -> String {

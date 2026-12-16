@@ -126,7 +126,7 @@ final class AppState: ObservableObject {
     /// Opens the guided family interview; set once a new family is started.
     @Published var showInterview = false
 
-    /// Opens the recovery code screen (after the first relatives are added, from Settings, or before inviting).
+    /// Opens the recovery code screen (from Settings, or before inviting or backing up; never straight after setup).
     @Published var showRecoveryCode = false
 
     /// Whether the keeper has confirmed saving the recovery code. Kept on this iPhone only.
