@@ -41,6 +41,7 @@ struct InviteBox: Identifiable {
 
 struct MainTabs: View {
     @EnvironmentObject private var app: AppState
+    @ObservedObject private var quick = QuickActions.shared
     @Query private var suggestions: [SuggestionItem]
 
     private var waiting: Int { suggestions.filter { $0.isIncoming && $0.status == .waiting }.count }
@@ -59,6 +60,11 @@ struct MainTabs: View {
                 .tabItem { Label("Inbox", systemImage: "tray") }
                 .badge(app.isKeeper ? waiting : 0)
         }
+        // "Record a story" from Siri, Spotlight or the Action button. Viewers can't add, so it just opens the app.
+        .sheet(isPresented: Binding(get: { quick.recordStory && app.canEdit }, set: { quick.recordStory = $0 })) {
+            NavigationStack { StoryEditor(about: []) }
+        }
+        .onChange(of: quick.recordStory) { _, on in if on && !app.canEdit { quick.recordStory = false } }
         .sheet(isPresented: $app.showRecoveryCode) {
             NavigationStack {
                 RecoveryCodeView(code: app.vault?.recoveryCode ?? "") {
