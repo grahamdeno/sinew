@@ -456,3 +456,11 @@ test("remote invite: numbered requests, keeper nonce once, reveal once, three re
   assert.equal((await call(f.room, null, "PUT", `/joins/${invite}/2/reveal`, reveal)).status, 410);
   assert.equal([...f.meta.map.keys()].filter((k) => k.includes(`/${invite}/`) && !k.includes("invite/")).length, 0);
 });
+
+test("remote invite: the app's test copy of the safety-code vectors matches the file", () => {
+  const file = JSON.parse(readFileSync(new URL("./sas-vectors.json", import.meta.url), "utf8"));
+  const swift = readFileSync(new URL("../../App/SinewTests/RemoteInviteTests.swift", import.meta.url), "utf8");
+  const copy = /static let sasVectors = #"""\n([\s\S]*?)\n"""#/.exec(swift);
+  assert.ok(copy, "RemoteInviteTests.swift holds a copy");
+  assert.deepEqual(JSON.parse(copy![1]), file);
+});

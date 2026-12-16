@@ -38,9 +38,9 @@ final class RemoteInviteTests: XCTestCase {
     // MARK: Shared vectors
 
     func testVectorsMatchTheRelayReference() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("relay/test/sas-vectors.json")
-        guard let data = try? Data(contentsOf: url) else { throw XCTSkip("sas-vectors.json not reachable from the test bundle") }
+        // A copy of relay/test/sas-vectors.json, so this test always runs (Fable C6). The relay's tests check that
+        // this copy is the same as the file.
+        let data = Data(Self.sasVectors.utf8)
         struct V: Decodable {
             var secret: Data; var inviteID: String; var familyID: String; var n: Int; var role: String; var scopes: [String]
             var keeperSignPub: Data; var joinerSignPub: Data; var joinerAgreePub: Data; var nonceJ: Data
@@ -78,6 +78,41 @@ final class RemoteInviteTests: XCTestCase {
         XCTAssertNil(SAS.parse("04172a"))
     }
 
+    static let sasVectors = #"""
+{
+  "secret": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+  "inviteID": "4bb06f8e4e3a7715d201d573d0aa4237",
+  "familyID": "0123456789abcdef0123456789abcdef",
+  "n": 1,
+  "role": "contributor",
+  "scopes": [
+    "ln-0123456789abcdef",
+    "core"
+  ],
+  "keeperSignPub": "BBr9NVYE9Xg54MpcHvD1eiTDTRFS6HhzcrO40KkV07DTXVDy1JflfZ8GL51Wb/+5rumxSc5SKYZpgmSa+Kalyzw=",
+  "joinerSignPub": "BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0A=",
+  "joinerAgreePub": "BMfGxcTDwsHAv769vLu6ubi3trW0s7KxsK+urayrqqmop6alpKOioaCfnp2cm5qZmJeWlZSTkpGQj46NjIuKiYg=",
+  "nonceJ": "ERERERERERERERERERERERERERERERERERERERERERE=",
+  "request": "eyJhZ3JlZVB1YiI6IngiLCJjb21taXQiOiJ5IiwibWFjIjoieiIsInNlYWxlZE5hbWUiOiJ3Iiwic2lnblB1YiI6InYifQ==",
+  "requestHash": "6MjM7NLT18VmwR3EwpnKZmvb/jko1OqY5qvPKe4sv/o=",
+  "commit": "EUXZ3+jq9Cuq4wxeHblzfMKz5Y8N54a+SbkXjlCkSq0=",
+  "sasKey": "fKbS0in/FBt3VwTnI1epOIMZ28jiVWfhz4jGgXbp8mM=",
+  "revealMAC": "TVxtdwm3Y1aSwG9128+boMM9hsXI35x2s8w17NGF6Xc=",
+  "keeperNonceForSig": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=",
+  "keeperSig": "T58sy1hPikkDDaTKpM+CsXJ+tUy/uIlDN4wosJYz7vfYmwCQlV9V0ACjT+ZVksSTsLI8Ls2CtGd5Pv00G1ZnJQ==",
+  "codes": [
+    {
+      "keeperNonce": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=",
+      "code": 363296
+    },
+    {
+      "keeperNonce": "IyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyM=",
+      "code": 41726
+    }
+  ]
+}
+"""#
+
     // MARK: The whole exchange
 
     func testRelativeReadsCodeAndKeeperTypesIt() async throws {
@@ -95,7 +130,20 @@ final class RemoteInviteTests: XCTestCase {
         XCTAssertEqual(rec.ready.count, 1)
         // A typing mistake is allowed once.
         XCTAssertEqual(keeper.check((code! + 1) % 1_000_000, &rec), .wrong)
+        // Nobody can be added before the right code is typed (C1).
+        let readyHash = rec.ready[0].hash
+        XCTAssertNil(RemoteInviteKeeper.candidate(rec, hash: readyHash))
         guard case .match(let hash) = keeper.check(code!, &rec) else { return XCTFail("the right code matches") }
+        XCTAssertNotNil(RemoteInviteKeeper.candidate(rec, hash: hash))
+        // Added once only: afterwards there is nothing left to add (C1, C4).
+        var after = rec
+        after.markAdded()
+        XCTAssertNil(RemoteInviteKeeper.candidate(after, hash: hash))
+        XCTAssertEqual(after.link, "")
+        // An expired invitation can't be added (C5).
+        var old = rec
+        old.createdAt = Date().addingTimeInterval(-25 * 3600)
+        XCTAssertNil(RemoteInviteKeeper.candidate(old, hash: hash))
         // The keys added are the ones in the checked request (K5).
         let j = try WireJSON.decode(JoinRequest.self, rec.requests[hash]!.body)
         XCTAssertEqual(j.signPub, linda.signPub)
@@ -155,7 +203,8 @@ final class RemoteInviteTests: XCTestCase {
         server.rawJoins[invite.inviteID]![0] = swapped.body
         try await poll()
         XCTAssertTrue(rec.dead)
-        XCTAssertEqual(rec.requests.count, 1)
+        XCTAssertTrue(rec.requests.isEmpty, "the requests and the secret are cleared once stopped (C4)")
+        XCTAssertEqual(rec.link, "")
     }
 
     func testAtMostThreeRequestsAnsweredWhateverTheRelaySays() async throws {   // K3

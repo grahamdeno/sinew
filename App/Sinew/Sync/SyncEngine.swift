@@ -241,16 +241,15 @@ final class SyncEngine: ObservableObject {
 
     /// The relative's name and keys from the checked request, exactly as held on this phone (K5).
     func remoteCandidate(_ id: String, hash: String) -> (JoinCandidate, Invite)? {
-        guard let rec = remoteInvite(id), !rec.dead, let invite = rec.invite, let req = rec.requests[hash], req.nonceJ != nil,
-              let j = try? WireJSON.decode(JoinRequest.self, req.body), let name = try? j.open(secret: invite.secret) else { return nil }
-        return (JoinCandidate(request: j, name: name, safetyCode: ""), invite)
+        guard let rec = remoteInvite(id), let c = RemoteInviteKeeper.candidate(rec, hash: hash) else { return nil }
+        return (JoinCandidate(request: c.request, name: c.name, safetyCode: ""), c.invite)
     }
 
     @discardableResult
     func admitRemote(_ id: String, hash: String) async -> String? {
         guard let pair = remoteCandidate(id, hash: hash) else { return "This invitation can't be used any more." }
         if let failure = await admit(pair.0, invite: pair.1, personID: remoteInvite(id)?.personID) { return failure }
-        return await run { try updateRemote(id) { $0.added = true } }
+        return await run { try updateRemote(id) { $0.markAdded() } }
     }
 
     @discardableResult

@@ -113,7 +113,11 @@ struct RemoteInviteView: View {
     @ViewBuilder private var bottomButton: some View {
         if let rec, !rec.dead, !rec.added {
             Group {
-                if let hash = matched, let pair = sync.remoteCandidate(id, hash: hash) {
+                // The warning about a second phone comes first, here as in the content (Fable C2).
+                if rec.severalPhones && !goOnWithSeveral {
+                    Button("Cancel and send a new one") { Task { await sync.cancelRemoteInvite(id); tick += 1 } }
+                        .buttonStyle(PrimaryButtonStyle())
+                } else if let hash = matched, let pair = sync.remoteCandidate(id, hash: hash) {
                     Button(working ? "Adding…" : "Add \(pair.0.name) to the family") {
                         working = true
                         Task {
@@ -124,13 +128,10 @@ struct RemoteInviteView: View {
                     }
                     .buttonStyle(GoldButtonStyle())
                     .disabled(working)
-                } else if !rec.ready.isEmpty && (!rec.severalPhones || goOnWithSeveral) {
+                } else if !rec.ready.isEmpty {
                     Button(working ? "Checking…" : "Check code") { check() }
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(SAS.parse(typed) == nil || working)
-                } else if rec.severalPhones && !goOnWithSeveral {
-                    Button("Cancel and send a new one") { Task { await sync.cancelRemoteInvite(id); tick += 1 } }
-                        .buttonStyle(PrimaryButtonStyle())
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 8)

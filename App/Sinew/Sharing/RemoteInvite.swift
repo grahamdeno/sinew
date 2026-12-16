@@ -126,6 +126,8 @@ struct RemoteInviteRecord: Codable, Equatable {
     var numbers: [String: String] = [:]
     /// A request without a commitment arrived: an older Sinew, or someone holding the link (K1).
     var needsUpdate = false
+    /// The request whose code the keeper typed correctly. Only this one can be added (K5, Fable C1).
+    var checkedHash: String?
     var wrongTries = 0
     var dead = false
     var deadReason = ""
@@ -145,6 +147,20 @@ struct RemoteInviteRecord: Codable, Equatable {
     mutating func kill(_ reason: String) {
         dead = true
         if deadReason.isEmpty { deadReason = reason }
+        scrub()
+    }
+
+    mutating func markAdded() {
+        added = true
+        scrub()
+    }
+
+    /// Once an invitation is finished, the secret and the requests aren't needed on this phone (Fable C4).
+    private mutating func scrub() {
+        link = ""
+        requests = [:]
+        numbers = [:]
+        checkedHash = nil
     }
 }
 
@@ -221,12 +237,22 @@ struct RemoteInviteKeeper {
     /// a second wrong code, or a code that matches two requests, stops the invitation.
     func check(_ typed: Int, _ rec: inout RemoteInviteRecord) -> CodeResult {
         guard !rec.dead, !rec.added, let invite = rec.invite else { return .dead }
+        if rec.isExpired { rec.kill("This invitation expired after 24 hours."); return .dead }
         let matches = rec.ready.filter { code(for: $0.request, invite: invite) == typed }
-        if matches.count == 1 { return .match(hash: matches[0].hash) }
+        if matches.count == 1 { rec.checkedHash = matches[0].hash; return .match(hash: matches[0].hash) }
         if matches.count > 1 { rec.kill("The code matched more than one phone, so this invitation was stopped."); return .dead }
         rec.wrongTries += 1
         if rec.wrongTries >= 2 { rec.kill("The code didn't match twice, so this invitation was stopped."); return .dead }
         return .wrong
+    }
+
+    /// The relative to add: only the request whose code was typed correctly, while the invitation is live, with the
+    /// keys exactly as held on this phone (K5, Fable C1).
+    static func candidate(_ rec: RemoteInviteRecord, hash: String) -> (request: JoinRequest, name: String, invite: Invite)? {
+        guard !rec.dead, !rec.added, !rec.isExpired, rec.checkedHash == hash, let invite = rec.invite,
+              let req = rec.requests[hash], req.nonceJ != nil,
+              let j = try? WireJSON.decode(JoinRequest.self, req.body), let name = try? j.open(secret: invite.secret) else { return nil }
+        return (j, name, invite)
     }
 }
 
@@ -259,14 +285,7 @@ struct RemoteJoiner {
         return JoinAttempt(link: invite.url.absoluteString, nonceJ: nonceJ, body: try WireJSON.encode(request))
     }
 
-    /// The keeper's signing key, from the manifest chain verified against the pin in the link (J2). Before a chain
-    /// exists, only the founding keeper (whose key hash is the pin) can answer.
-    func keeperKey(for invite: Invite) async throws -> Data? {
-        let chain = try await relay.chain()
-        if chain.isEmpty { return nil }
-        let m = try ManifestChain.verify(chain, familyID: invite.familyID, pin: invite.pin)
-        return ManifestChain.keeperSignPub(m)
-    }
+    static let cantCheck = "This invitation can't be checked. Ask for a new one."
 
     /// One pass: finds the keeper's answer to this request, checks it, and reveals. Returns the code once the reveal
     /// has been accepted (J3), or nil while waiting. Failures are written to `failed`.
@@ -276,7 +295,16 @@ struct RemoteJoiner {
         let hash = a.body.sha256
 
         if a.keeperNonce == nil {
-            guard let keeperKey = try await keeperKey(for: invite) else { return nil }
+            // The keeper's signing key, from the manifest chain verified against the pin in the link (J2). Network
+            // errors are thrown and retried; a chain that fails the check stops here (Fable C3).
+            let chain = try await relay.chain()
+            if chain.isEmpty { return nil }
+            guard let m = try? ManifestChain.verify(chain, familyID: invite.familyID, pin: invite.pin),
+                  let keeperKey = ManifestChain.keeperSignPub(m) else {
+                a.failed = Self.cantCheck
+                try save(a)
+                return nil
+            }
             // The answer is signed over this request's hash and its number, so it can only be in one slot.
             for n in 1...5 {
                 guard let data = try await relay.keeperNonce(inviteID: invite.inviteID, n: n),
@@ -294,7 +322,7 @@ struct RemoteJoiner {
             if a.keeperNonce == nil { return nil }
         } else if let n = a.n, let data = try await relay.keeperNonce(inviteID: invite.inviteID, n: n),
                   let o = try? WireJSON.decode(KeeperNonceObject.self, data), o.keeperNonce != a.keeperNonce {
-            a.failed = "This invitation can't be checked. Ask for a new one."   // J1a
+            a.failed = Self.cantCheck   // J1a
             try save(a)
             return nil
         }
@@ -306,7 +334,7 @@ struct RemoteJoiner {
             do {
                 try await relay.putReveal(try WireJSON.encode(reveal), inviteID: invite.inviteID, n: n)
             } catch let e as RelayError where e.isConflict {
-                a.failed = "This invitation can't be checked. Ask for a new one."
+                a.failed = Self.cantCheck
                 try save(a)
                 return nil
             }
