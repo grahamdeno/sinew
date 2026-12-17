@@ -69,7 +69,12 @@ jobs:
         run: |
           APP="$RUNNER_TEMP/Sinew.xcarchive/Products/Applications/Sinew.app"
           find "$APP" -depth \( -name "*.framework" -o -name "*.dylib" \) -print -exec codesign --force --sign - {} \;
-          codesign --force --sign - --generate-entitlement-der "$APP"
+          # The widget, then the app, each with its own entitlements (the shared App Group), so export keeps them.
+          WIDGET="$APP/PlugIns/SinewWidgets.appex"
+          if [ -d "$WIDGET" ]; then
+            codesign --force --sign - --entitlements Config/SinewWidgets.entitlements --generate-entitlement-der "$WIDGET"
+          fi
+          codesign --force --sign - --entitlements Config/Sinew.entitlements --generate-entitlement-der "$APP"
 
       - name: Check usage descriptions in the archived app
         run: |
