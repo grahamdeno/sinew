@@ -219,7 +219,10 @@ final class AppState: ObservableObject {
             await sync.refreshInbox()
         } else {
             let result = await sync.pull()
-            if result == .removed { banner = "You're no longer part of this family record. Your copy was removed." }
+            if result == .removed {
+                WidgetPromptWriter.clear()
+                banner = "You're no longer part of this family record. Your copy was removed."
+            }
             objectWillChange.send()
         }
     }
@@ -242,6 +245,7 @@ final class AppState: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "retiredLines")
         UserDefaults.standard.removeObject(forKey: "lastBackupAt")
         UserDefaults.standard.removeObject(forKey: "lastBackupItems")
+        WidgetPromptWriter.clear()
         objectWillChange.send()
     }
 }

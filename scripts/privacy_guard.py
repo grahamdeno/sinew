@@ -44,7 +44,8 @@ def scan(text: str, network_ok: bool = False):
 
 def check() -> int:
     bad = 0
-    files = sorted(Path("App/Sinew").rglob("*.swift"))
+    # The app, the code it shares with the widget, and the widget itself.
+    files = sorted(p for d in ("App/Sinew", "App/Shared", "App/SinewWidgets") for p in Path(d).rglob("*.swift"))
     if not files:
         print("::error::No app sources found")
         return 1
