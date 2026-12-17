@@ -16,6 +16,10 @@ struct PersonEditor: View {
     @State private var note = ""
     @State private var confirmDelete = false
     @State private var loaded = false
+    @State private var otherNames: [NameEntry] = []
+
+    /// One row of "Other last names"; identified so deleting a row never edits the wrong one.
+    struct NameEntry: Identifiable { let id = UUID(); var text = "" }
 
     enum Connection: String, CaseIterable, Identifiable {
         case parentOf = "Parent of", childOf = "Child of", partnerOf = "Partner of"
@@ -28,6 +32,21 @@ struct PersonEditor: View {
                 TextField("First name", text: $draft.givenName)
                 TextField("Last name", text: $draft.familyName)
                 TextField("Last name at birth (if different)", text: $draft.birthName)
+            }
+            // Change 45: a plain list, no dates. Visible to whoever can see this person, so the footer says so.
+            Section {
+                ForEach($otherNames) { $entry in
+                    TextField("Other last name", text: $entry.text)
+                }
+                .onDelete { otherNames.remove(atOffsets: $0) }
+                if otherNames.count < PersonNames.maxOtherNames {
+                    Button("Add another last name") { otherNames.append(NameEntry()) }
+                        .frame(minHeight: 44)
+                }
+            } header: {
+                Text("Other last names")
+            } footer: {
+                Text("Everyone who can see this person sees these names.")
             }
             Section("Life") {
                 Toggle("Living", isOn: $draft.isLiving)
@@ -87,6 +106,7 @@ struct PersonEditor: View {
             loaded = true
             if let original {
                 draft = original
+                otherNames = PersonNames.otherNames(original).map { NameEntry(text: $0) }
                 birthYear = original.birthYear.map(String.init) ?? ""
                 deathYear = original.deathYear.map(String.init) ?? ""
             }
@@ -97,6 +117,8 @@ struct PersonEditor: View {
         draft.birthYear = Int(birthYear)
         draft.deathYear = draft.isLiving ? nil : Int(deathYear)
         draft.birthName = PersonNames.storedBirthName(draft.birthName, current: draft.familyName)
+        draft.otherNames = PersonNames.clamp(otherNames.map(\.text), current: draft.familyName,
+                                             birth: PersonNames.birthSurname(draft))
         guard await app.commit(.person(draft), note: note) else { return }
         if let other = connectTo, original == nil {
             let rel: RelationshipData

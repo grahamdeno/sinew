@@ -176,6 +176,10 @@ commit-reveal safety code); one keeper plus a recovery key, no co-keepers yet; i
 
 - A partner relationship record may carry `ended: true` (divorced, separated or widowed). The field is optional and written only when true; absent means false. No key, envelope, signature or relay rule changes. Builds before 1006 ignore the field and drop it if they re-save that record.
 
+## Record format note (change 45, other last names)
+
+- A person record may carry `otherNames`, a list of other last names. The field is optional: a record without it (written by an older build) means "not stated", and applying it or approving a suggestion that lacks it keeps the stored list. Builds with this change always write the field, so an empty list clears. Readers clamp what they receive: at most 8 entries, 60 characters each, trimmed, no blanks, no repeats, none equal to the current or birth last name. The names are inside the person record, sealed in that person's scope, so exactly the members who can see the person see them. No key, envelope, signature or relay rule changes. Builds before this change ignore the field and drop it if they re-save that record; the keeper's stored list survives because a missing field never erases.
+
 ## Version 1.2: family lines (reviewed by Fable twice, 12 December 2026; all findings folded in)
 
 Replaces the fixed `sideA` and `sideB` scopes with any number of family lines, so a blended family can keep, for

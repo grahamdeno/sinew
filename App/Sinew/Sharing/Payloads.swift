@@ -17,6 +17,9 @@ struct PersonData: Codable, Equatable {
     var side: Side = .core
     var isPrivate = false
     var sourceName = ""
+    /// Other last names (change 45). Optional so records, suggestions and backups made before this field decode as
+    /// "not stated" (nil), which never erases what is stored. New builds always write it, so an empty list clears.
+    var otherNames: [String]? = []
 }
 
 struct RelationshipData: Codable, Equatable {

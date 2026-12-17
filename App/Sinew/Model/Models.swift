@@ -56,6 +56,8 @@ final class Person {
     var isPrivate: Bool = false
     /// Who supplied this, when it came from a relative's suggestion.
     var sourceName: String = ""
+    /// Other last names (change 45). The default lets the on-device store upgrade without a migration step.
+    var otherNames: [String] = []
     var createdAt: Date
 
     init(id: UUID = UUID(), givenName: String, familyName: String = "", birthName: String = "",

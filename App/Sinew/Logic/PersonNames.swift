@@ -53,7 +53,9 @@ enum PersonNames {
         incoming ?? stored
     }
 
-    static func otherNames(_ p: PersonData) -> [String] { [] }
+    static func otherNames(_ p: PersonData) -> [String] {
+        clamp(p.otherNames ?? [], current: p.familyName, birth: birthSurname(p))
+    }
 
     /// Every last name the person has had (change 44).
     static func surnames(_ p: PersonData) -> [String] {

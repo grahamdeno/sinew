@@ -134,6 +134,12 @@ struct PersonView: View {
                     if let born = PersonNames.bornAs(p.data) { Tag(text: "Born \(born)") }
                     if p.isPrivate { Tag(text: "Only you", kind: .plum) }
                 }
+                // A line of its own, so several names wrap at large text sizes instead of clipping (change 45).
+                let others = PersonNames.otherNames(p.data)
+                if !others.isEmpty {
+                    Text("Also \(others.joined(separator: ", "))").font(.subheadline).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !p.sourceName.isEmpty { Text("Added by \(p.sourceName)").font(.caption).foregroundStyle(Palette.muted) }
             }
         }

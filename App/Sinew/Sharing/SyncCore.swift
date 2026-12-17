@@ -931,6 +931,8 @@ enum SuggestionMerge {
         switch (incoming, existing) {
         case (.person(var d), .person(let old)?):
             d.side = old.side; d.isPrivate = old.isPrivate
+            // A relative on an older build sends no other last names; that must not erase them (change 45).
+            if d.otherNames == nil { d.otherNames = old.otherNames }
             return .person(d)
         case (.person(var d), nil):
             d.isPrivate = true   // a new person stays with the keeper until the keeper places them

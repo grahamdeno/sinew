@@ -1,7 +1,7 @@
 import XCTest
 @testable import Sinew
 
-/// Last names at birth (changes 41 to 44).
+/// Last names at birth and other last names (changes 41 to 45).
 final class PersonNamesTests: XCTestCase {
     let linda = PersonData(givenName: "Linda", familyName: "Harper", birthName: "Jones")
 
@@ -64,5 +64,54 @@ final class PersonNamesTests: XCTestCase {
         let placeholder = sib.compactMap { p -> PersonData? in if case .person(let d) = p { return d } else { return nil } }
             .first { $0.givenName == FamilyBuilder.unknownParentName }
         XCTAssertEqual(placeholder?.familyName, "Jones")
+    }
+
+    // MARK: Change 45, data-safety rules
+
+    func testRecordWithoutFieldDecodesAsNotStated() throws {
+        let old = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","givenName":"Linda","familyName":"Harper","birthName":"Jones","datesApproximate":false,"isLiving":true,"birthPlace":"","notes":"","sexAtBirth":"","side":"core","isPrivate":false,"sourceName":""}"#
+        let d = try WireJSON.decode(PersonData.self, Data(old.utf8))
+        XCTAssertNil(d.otherNames)
+        XCTAssertEqual(d.givenName, "Linda")
+    }
+
+    func testNewRecordsAlwaysWriteTheList() throws {
+        let json = String(decoding: try WireJSON.encode(PersonData(givenName: "Sam")), as: UTF8.self)
+        XCTAssertTrue(json.contains(#""otherNames":[]"#), json)
+    }
+
+    func testMissingKeepsStoredAndEmptyClears() {
+        XCTAssertEqual(PersonNames.merged(stored: ["Carter"], incoming: nil), ["Carter"])
+        XCTAssertEqual(PersonNames.merged(stored: ["Carter"], incoming: []), [])
+        XCTAssertEqual(PersonNames.merged(stored: ["Carter"], incoming: ["Ross"]), ["Ross"])
+    }
+
+    func testApprovingOldBuildSuggestionKeepsOtherNames() {
+        var old = linda; old.otherNames = ["Carter"]
+        var fix = linda; fix.givenName = "Lynda"; fix.otherNames = nil
+        guard case .person(let merged) = SuggestionMerge.merge(.person(fix), over: .person(old)) else { return XCTFail() }
+        XCTAssertEqual(merged.otherNames, ["Carter"])
+        XCTAssertEqual(merged.givenName, "Lynda")
+        var clear = linda; clear.otherNames = []
+        guard case .person(let cleared) = SuggestionMerge.merge(.person(clear), over: .person(old)) else { return XCTFail() }
+        XCTAssertEqual(cleared.otherNames, [])
+    }
+
+    func testLimitsEnforcedOnRead() {
+        var p = linda
+        p.otherNames = ["  Carter ", "carter", "Harper", "JONES", "", String(repeating: "x", count: 200)]
+            + (1...20).map { "Name\($0)" }
+        let names = PersonNames.otherNames(p)
+        XCTAssertEqual(names.count, PersonNames.maxOtherNames)
+        XCTAssertEqual(names.first, "Carter")
+        XCTAssertEqual(names[1].count, PersonNames.maxNameLength)
+        XCTAssertFalse(names.contains { PersonNames.same($0, "Harper") || PersonNames.same($0, "Jones") })
+    }
+
+    func testOtherNamesShownSearchedAndMatched() {
+        var p = linda; p.otherNames = ["Carter"]
+        XCTAssertEqual(PersonNames.described(p), "Linda Harper, born Jones, also Carter")
+        XCTAssertTrue(PersonNames.matches(p, search: "cart"))
+        XCTAssertTrue(PersonNames.surnameStarts(p, with: "Car"))
     }
 }
