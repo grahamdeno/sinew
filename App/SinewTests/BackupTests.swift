@@ -60,7 +60,7 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(store.person(linda.id)?.givenName, "Lynda")
         XCTAssertEqual(store.person(linda.id)?.otherNames, ["Carter"])
 
-        var cleared = linda; cleared.otherNames = []
+        var cleared = fromOldBuild; cleared.otherNames = []
         store.apply(.person(cleared))
         XCTAssertEqual(store.person(linda.id)?.otherNames, [])
 
