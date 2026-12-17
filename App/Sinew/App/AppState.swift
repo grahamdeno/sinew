@@ -166,6 +166,10 @@ final class AppState: ObservableObject {
             }
             return true
         case .contributor:
+            // Fable D1: other last names go in a suggestion only when this relative changed them.
+            var stored: [String]?
+            if case .person(let d) = payload { stored = store.person(d.id)?.otherNames }
+            let payload = SuggestionMerge.stating(payload, storedOtherNames: stored)
             let failure = await sync.suggest(payload, note: note)
             if let failure { errorBanner = failure } else if !quiet { banner = "Sent to the keeper for approval." }
             return failure == nil

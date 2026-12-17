@@ -114,4 +114,26 @@ final class PersonNamesTests: XCTestCase {
         XCTAssertTrue(PersonNames.matches(p, search: "cart"))
         XCTAssertTrue(PersonNames.surnameStarts(p, with: "Car"))
     }
+
+    /// Fable D1: a relative who updated late holds an empty list for Linda. An unrelated edit must not erase the
+    /// keeper's "Carter"; a real change on that phone is still sent.
+    func testLateUpdaterSuggestionDoesNotEraseOtherNames() {
+        var keeperCopy = linda; keeperCopy.otherNames = ["Carter"]
+        var draft = linda; draft.otherNames = []; draft.birthPlace = "Leeds"   // from person.data on the late phone
+        guard case .person(let sent) = SuggestionMerge.stating(.person(draft), storedOtherNames: []) else { return XCTFail() }
+        XCTAssertNil(sent.otherNames)
+        guard case .person(let approved) = SuggestionMerge.merge(.person(sent), over: .person(keeperCopy)) else { return XCTFail() }
+        XCTAssertEqual(approved.otherNames, ["Carter"])
+        XCTAssertEqual(approved.birthPlace, "Leeds")
+
+        // The relative did change the list: it is stated, so clearing or adding still works.
+        guard case .person(let cleared) = SuggestionMerge.stating(.person(draft), storedOtherNames: ["Carter"]) else { return XCTFail() }
+        XCTAssertEqual(cleared.otherNames, [])
+        var added = draft; added.otherNames = ["Ross"]
+        guard case .person(let addedSent) = SuggestionMerge.stating(.person(added), storedOtherNames: []) else { return XCTFail() }
+        XCTAssertEqual(addedSent.otherNames, ["Ross"])
+        // A person new on this phone is sent as it is.
+        guard case .person(let fresh) = SuggestionMerge.stating(.person(added), storedOtherNames: nil) else { return XCTFail() }
+        XCTAssertEqual(fresh.otherNames, ["Ross"])
+    }
 }
