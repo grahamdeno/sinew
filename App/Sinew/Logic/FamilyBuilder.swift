@@ -26,6 +26,8 @@ enum AddRelation: String, CaseIterable, Identifiable {
 struct QuickPerson: Equatable {
     var givenName = ""
     var familyName = ""
+    /// Last name at birth, asked when adding a partner or parent (change 41). Empty means the same as now.
+    var birthName = ""
     var birthYear: Int?
     var isLiving = true
 
@@ -222,6 +224,7 @@ struct FamilyBuilder {
         func make(_ q: QuickPerson, side: Side) -> PersonData {
             PersonData(givenName: q.givenName.trimmingCharacters(in: .whitespacesAndNewlines),
                        familyName: q.familyName.trimmingCharacters(in: .whitespacesAndNewlines),
+                       birthName: PersonNames.storedBirthName(q.birthName, current: q.familyName),
                        birthYear: q.birthYear, isLiving: q.isLiving, side: side,
                        isPrivate: anchor.isPrivate || options.isPrivate)
         }
@@ -288,7 +291,8 @@ struct FamilyBuilder {
             if parents.isEmpty {
                 // Siblings are linked through shared parents. With none recorded, one placeholder parent
                 // holds them together until the real names are added.
-                let placeholder = PersonData(givenName: Self.unknownParentName, familyName: anchor.familyName,
+                let placeholder = PersonData(givenName: Self.unknownParentName,
+                                             familyName: PersonNames.suggestedSurname(for: .parent, anchor: anchor),
                                              isLiving: false,
                                              notes: "Added to link brothers and sisters. Edit this when you know their name.",
                                              side: options.side, isPrivate: anchor.isPrivate || options.isPrivate)

@@ -110,6 +110,10 @@ struct FamilyInterviewView: View {
                             TextField("Born", text: $entry.birthYear).keyboardType(.numberPad).frame(minWidth: 64, maxWidth: 140)
                                 .accessibilityLabel("Birth year")
                         }
+                        // Asked once, while adding, so a birth surname isn't lost (change 41).
+                        if relation(for: step) == .partner || relation(for: step) == .parent {
+                            TextField("Last name at birth (if different)", text: $entry.birthName)
+                        }
                         Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
                     }
                     .padding(.vertical, 4)
@@ -260,10 +264,8 @@ struct FamilyInterviewView: View {
 
     private func suggestedFamilyName(_ step: Step) -> String {
         guard let a = anchor(for: step) else { return "" }
-        switch step {
-        case .rootSiblings, .rootChildren, .rootParents, .grandparents, .auntsUncles, .partnersParents: return a.familyName
-        case .partner: return ""
-        }
+        // Parents and brothers or sisters get the anchor's last name at birth, when known (change 42).
+        return PersonNames.suggestedSurname(for: relation(for: step), anchor: a)
     }
 
     private func resetEntries() {

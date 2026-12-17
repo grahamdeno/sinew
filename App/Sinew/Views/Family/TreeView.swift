@@ -173,7 +173,8 @@ struct EveryoneList: View {
     private var visible: [Person] {
         people.filter { p in
             let lineOK = line.map { p.side == .core || p.side == $0 } ?? true
-            return lineOK && (search.isEmpty || p.fullName.localizedCaseInsensitiveContains(search))
+            // Any last name the person has had counts (change 44).
+            return lineOK && PersonNames.matches(p.data, search: search)
         }
     }
 
@@ -289,6 +290,11 @@ struct PersonCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             if !person.familyName.isEmpty {
                 Text(person.familyName).font(.caption).foregroundStyle(Palette.muted).lineLimit(fillsWidth ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // Only when it differs from the current last name (change 43).
+            if let born = PersonNames.bornAs(person.data) {
+                Text("born \(born)").font(.caption).foregroundStyle(Palette.muted).lineLimit(fillsWidth ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(person.lifespan.isEmpty ? " " : person.lifespan).font(.caption).foregroundStyle(Palette.muted)

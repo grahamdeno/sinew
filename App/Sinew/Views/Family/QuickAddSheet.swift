@@ -38,7 +38,7 @@ struct QuickAddSheet: View {
         return people.filter { p in
             p.id != anchor.id && !linked.contains(p.id)
                 && p.givenName.range(of: given, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil
-                && (family.isEmpty || p.familyName.range(of: family, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil)
+                && PersonNames.surnameStarts(p.data, with: family)
         }
         .prefix(3).map { $0 }
     }
@@ -84,6 +84,10 @@ struct QuickAddSheet: View {
                                 .keyboardType(.numberPad)
                                 .frame(minWidth: 64, maxWidth: 140)
                                 .accessibilityLabel("Birth year")
+                        }
+                        // Asked once, while adding, so a birth surname isn't lost (change 41).
+                        if relation == .partner || relation == .parent {
+                            TextField("Last name at birth (if different)", text: $entry.birthName)
                         }
                         Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
                         ForEach(matches(for: entry)) { match in
@@ -271,11 +275,11 @@ struct QuickAddSheet: View {
         return "Linked to \(anchor.givenName) when you save. \(who) can see them."
     }
 
+    /// Parents and brothers or sisters get the anchor's last name at birth, when known (change 42).
     private var suggestedFamilyName: String {
         switch relation {
-        case .child, .sibling: return anchor.familyName
-        case .parent: return graph.parents(of: anchor.id).isEmpty ? anchor.familyName : ""
-        case .partner: return ""
+        case .parent: return graph.parents(of: anchor.id).isEmpty ? PersonNames.suggestedSurname(for: .parent, anchor: anchor) : ""
+        default: return PersonNames.suggestedSurname(for: relation, anchor: anchor)
         }
     }
 
@@ -330,11 +334,12 @@ struct QuickEntry: Identifiable, Equatable {
     let id = UUID()
     var givenName = ""
     var familyName = ""
+    var birthName = ""
     var birthYear = ""
     var isLiving = true
 
     var person: QuickPerson {
-        QuickPerson(givenName: givenName, familyName: familyName,
+        QuickPerson(givenName: givenName, familyName: familyName, birthName: birthName,
                     birthYear: Int(birthYear.trimmingCharacters(in: .whitespaces)), isLiving: isLiving)
     }
 }

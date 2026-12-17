@@ -131,7 +131,7 @@ struct PersonView: View {
                     .font(.subheadline).foregroundStyle(Palette.muted)
                 HStack {
                     SideTag(side: p.side)
-                    if !p.birthName.isEmpty { Tag(text: "Born \(p.birthName)") }
+                    if let born = PersonNames.bornAs(p.data) { Tag(text: "Born \(born)") }
                     if p.isPrivate { Tag(text: "Only you", kind: .plum) }
                 }
                 if !p.sourceName.isEmpty { Text("Added by \(p.sourceName)").font(.caption).foregroundStyle(Palette.muted) }

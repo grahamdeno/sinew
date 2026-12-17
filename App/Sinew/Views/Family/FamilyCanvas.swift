@@ -587,6 +587,11 @@ struct PersonBox: View {
                 Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(2)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
+            // Only when it differs from the current last name (change 43).
+            if label == nil, let born = PersonNames.bornAs(person) {
+                Text("born \(born)").font(.caption2).foregroundStyle(Palette.muted).lineLimit(2)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
             if let years = years { Text(years).font(.caption2).foregroundStyle(Palette.muted) }
             // Both, always: the relationship and the family line in words, so color is never the only sign.
             if let note { Tag(text: note, kind: .plum) }
@@ -621,7 +626,7 @@ struct PersonBox: View {
     }
 
     private var accessibilityText: String {
-        let name = [label == nil ? nil : "You", [person.givenName, person.familyName].filter { !$0.isEmpty }.joined(separator: " ")]
+        let name = [label == nil ? nil : "You", PersonNames.described(person)]
             .compactMap { $0 }.joined(separator: ", ")
         return [name, years, note, person.side.isLine ? app.lineName(person.side) : nil]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")

@@ -27,7 +27,7 @@ struct PersonEditor: View {
             Section("Name") {
                 TextField("First name", text: $draft.givenName)
                 TextField("Last name", text: $draft.familyName)
-                TextField("Birth name, if different", text: $draft.birthName)
+                TextField("Last name at birth (if different)", text: $draft.birthName)
             }
             Section("Life") {
                 Toggle("Living", isOn: $draft.isLiving)
@@ -96,6 +96,7 @@ struct PersonEditor: View {
     private func save() async {
         draft.birthYear = Int(birthYear)
         draft.deathYear = draft.isLiving ? nil : Int(deathYear)
+        draft.birthName = PersonNames.storedBirthName(draft.birthName, current: draft.familyName)
         guard await app.commit(.person(draft), note: note) else { return }
         if let other = connectTo, original == nil {
             let rel: RelationshipData
