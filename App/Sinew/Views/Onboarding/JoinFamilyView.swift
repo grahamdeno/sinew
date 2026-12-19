@@ -144,7 +144,7 @@ struct JoinWaitingView: View {
             if let attempt = sync.joining {
                 // Joined by link: read the code aloud. The other person types it (change 40, J3).
                 if !attempt.failed.isEmpty {
-                    Text("Read these 6 numbers to \(app.approverPhrase)")
+                    Text("This invitation didn't work")
                         .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
                         .multilineTextAlignment(.center)
                     Text(attempt.failed).foregroundStyle(Palette.error).multilineTextAlignment(.center)

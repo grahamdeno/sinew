@@ -138,12 +138,13 @@ final class SyncEngine: ObservableObject {
                       hostName: host)
     }
 
-    /// The inviter's first name, kept on this phone so the waiting screen can say it. Display only.
+    /// Where an earlier test build kept the inviter's name; only removed now (Fable L2).
     static let inviterNameKey = "inviteHostName"
 
-    func rememberInviter(_ invite: Invite) {
-        if let name = invite.hostName { UserDefaults.standard.set(name, forKey: Self.inviterNameKey) }
-        else { UserDefaults.standard.removeObject(forKey: Self.inviterNameKey) }
+    /// The inviter's first name from the link, so the waiting screen can say it. Display only.
+    var inviterName: String? {
+        guard let link, link.role != .keeper else { return nil }
+        return StoreLocal(store: store, link: link).sharing.inviterName
     }
 
     func checkJoins(_ invite: Invite) async throws -> [JoinCandidate] {
@@ -372,13 +373,15 @@ final class SyncEngine: ObservableObject {
     /// Sends the join request; the keeper's phone must then add this person.
     @discardableResult
     func requestJoin(_ invite: Invite, name: String) async -> String? {
-        rememberInviter(invite)
+        UserDefaults.standard.removeObject(forKey: Self.inviterNameKey)
         if invite.remote { return await requestRemoteJoin(invite, name: name) }
         return await run {
             let relay = try RelayClient.make(familyID: invite.familyID, identity: identity)
             try await relay.postJoin(try JoinRequest.make(invite: invite, me: identity, name: name), inviteID: invite.inviteID)
             if link != nil { leaveFamily() }
-            store.context.insert(FamilyLink(familyID: invite.familyID, pin: invite.pin, role: invite.role, scopes: invite.scopes))
+            let newLink = FamilyLink(familyID: invite.familyID, pin: invite.pin, role: invite.role, scopes: invite.scopes)
+            store.context.insert(newLink)
+            StoreLocal(store: store, link: newLink).sharing.inviterName = invite.hostName
             try store.context.save()
         }
     }
@@ -391,7 +394,9 @@ final class SyncEngine: ObservableObject {
             if link != nil { leaveFamily() }
             let newLink = FamilyLink(familyID: invite.familyID, pin: invite.pin, role: invite.role, scopes: invite.scopes)
             store.context.insert(newLink)
-            StoreLocal(store: store, link: newLink).sharing.joining = attempt
+            let local = StoreLocal(store: store, link: newLink)
+            local.sharing.joining = attempt
+            local.sharing.inviterName = invite.hostName
             try store.context.save()
             do {
                 try await relay.postRemoteJoin(attempt.body, inviteID: invite.inviteID)

@@ -414,13 +414,20 @@ struct Invite: Equatable {
         self.hostName = hostName.flatMap(Self.displayName)
     }
 
-    /// A first name safe to show. Control characters are removed, and anything past 40 characters is cut.
+    /// A name safe to show, for the inviter's name in a link and the name in a join request (Fable S1): letters,
+    /// spaces, hyphens, apostrophes and full stops only, so no phone number or instruction can ride along; runs of
+    /// spaces collapse; at most 30 characters. nil when nothing is left, so callers use their usual fallback.
+    static let maxDisplayName = 30
     static func displayName(_ raw: String) -> String? {
-        let spaced = raw.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-        let scalars = spaced.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
-        let cleaned = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return nil }
-        return String(cleaned.prefix(40))
+        var allowed = CharacterSet.letters
+        allowed.insert(charactersIn: " -'’.")
+        let spaced = raw.unicodeScalars.map { (s: Unicode.Scalar) -> Unicode.Scalar in
+            CharacterSet.whitespacesAndNewlines.contains(s) ? Unicode.Scalar(UInt8(32)) : s
+        }
+        let kept = spaced.filter { allowed.contains($0) }
+        let cleaned = String(String.UnicodeScalarView(kept)).split(separator: " ").joined(separator: " ")
+        let cut = String(cleaned.prefix(maxDisplayName)).trimmingCharacters(in: .whitespaces)
+        return cut.contains { $0.isLetter } ? cut : nil
     }
 
     /// Finds an invitation link inside pasted text, such as a whole Messages message (proposal 1.3, Q4).

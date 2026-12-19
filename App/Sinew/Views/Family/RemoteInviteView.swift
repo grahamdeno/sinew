@@ -23,6 +23,7 @@ struct RemoteInviteView: View {
     private func askers(_ rec: RemoteInviteRecord) -> [String] {
         guard let invite = rec.invite else { return [] }
         return rec.ready.compactMap { try? WireJSON.decode(JoinRequest.self, $0.request.body).open(secret: invite.secret) }
+            .compactMap(Invite.displayName)
     }
 
     /// What the relative will see, said in full above the Add button (R8).
@@ -83,13 +84,18 @@ struct RemoteInviteView: View {
                 Text(grantText(pair.1)).foregroundStyle(Palette.muted)
             }
         } else if !rec.ready.isEmpty {
+            // The heading and the instruction use the name the keeper typed, never the name in the request, so a
+            // link holder can't steer the call (Fable S1). Their own name is shown as what they said.
             let asker = askers(rec).formatted(.list(type: .and))
-            let who = asker.isEmpty ? name : asker
+            let who = name
             Section {
                 Text(who)
                     .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Call \(who) and ask for the 6 numbers on their screen. Type them here, next to \(who)'s name, so you know it's really them.")
+                if !asker.isEmpty {
+                    Text("They gave their name as \(asker).").foregroundStyle(Palette.muted)
+                }
+                Text("Call \(who) the way you usually do and ask for the 6 numbers on their screen. Type them here, so you know it's really them.")
                     .foregroundStyle(Palette.ink)
                 TextField("6 numbers from \(who)", text: $typed)
                     .keyboardType(.numberPad)
@@ -124,7 +130,7 @@ struct RemoteInviteView: View {
                     Button("Cancel and send a new one") { Task { await sync.cancelRemoteInvite(id); tick += 1 } }
                         .buttonStyle(PrimaryButtonStyle())
                 } else if let hash = matched, let pair = sync.remoteCandidate(id, hash: hash) {
-                    Button(working ? "Adding…" : "Add \(pair.0.name) to the family") {
+                    Button(working ? "Adding…" : "Add \(Invite.displayName(pair.0.name) ?? displayName(rec)) to the family") {
                         working = true
                         Task {
                             _ = await sync.admitRemote(id, hash: hash)

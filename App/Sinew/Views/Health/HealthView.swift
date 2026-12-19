@@ -222,6 +222,8 @@ struct ConditionEditor: View {
                         Picker("Who can see", selection: $draft.sharing) { ForEach(HealthSharing.allCases) { Text($0.label).tag($0) } }
                         Text(draft.sharing.detail).font(.caption).foregroundStyle(Palette.muted)
                     }
+                    // Who will actually see this entry, in words (restored after PR 8, Fable S2).
+                    AudienceLabel(scope: app.store.policy.scope(for: .condition(draft)))
                 }
             }
             if needsConsent {
