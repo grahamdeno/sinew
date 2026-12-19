@@ -27,9 +27,9 @@ struct SinewApp: App {
                 WidgetPromptWriter.update(app: app)
                 // No family record yet: they are reading a 6-number code on a phone call. Don't ask for Face ID
                 // when they come back from Phone.
-                if !app.isWaitingToJoin { app.lock.lock() }
+                if !app.skipsLockWhileJoining { app.lock.lock() }
             case .inactive:
-                if !app.isWaitingToJoin { LockWindow.cover(true, app: app) }
+                if !app.skipsLockWhileJoining { LockWindow.cover(true, app: app) }
             case .active:
                 LockWindow.cover(false, app: app)
                 Task { await app.becameActive() }

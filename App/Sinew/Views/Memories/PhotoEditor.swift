@@ -45,6 +45,12 @@ struct PhotoEditor: View {
                         TextField("Caption", text: $queue[index].caption, axis: .vertical).lineLimit(2...6)
                     }
                 }
+                // The keeper's "Only me" and who will see it, for every photo (restored after PR 8, Fable S2).
+                Section {
+                    if app.isKeeper { Toggle("Only me", isOn: $queue[index].isPrivate) }
+                    AudienceLabel(scope: app.store.policy.scope(for: .photo(queue[index])),
+                                  reason: app.store.policy.privateReason(for: queue[index].personIDs))
+                }
                 if app.role == .contributor {
                     Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
                         Text("This waits until \(app.approverPhrase) approves it.")

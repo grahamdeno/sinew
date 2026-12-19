@@ -305,7 +305,7 @@ struct InviteView: View {
                 }
                 .listRowBackground(Color.clear)
             }
-            if remindRecovery, invite == nil {
+            if remindRecovery || !app.recoveryCodeSaved, invite == nil {
                 Section {
                     Text("Your recovery code isn't saved yet. After this invitation, save it from Settings, under Keep it safe. Without it, a new iPhone can't open this family record.")
                         .font(.subheadline).foregroundStyle(Palette.ink)

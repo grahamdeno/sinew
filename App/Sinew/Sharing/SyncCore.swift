@@ -118,6 +118,9 @@ struct SharingState: Codable, Equatable {
     /// Set once person records already seen have been applied again, so a phone that updated after the keeper
     /// added other last names (change 45) receives them without waiting for the next edit (Fable D2).
     var replayedPeople = false
+    /// Relative: the inviter's first name from the link, display only, kept with the rest of the sharing state
+    /// rather than in UserDefaults (Fable L2).
+    var inviterName: String?
 
     init() {}
 
@@ -131,7 +134,7 @@ struct SharingState: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case published, heads, granted, pendingMembers, confirmedWidening, seen, seenSeq, wasMember, unopenedSuggestions
         case pendingRemovals, restoredNeedsMerge, dropUnreadable, unconfirmedScopes, remoteInvites, joining
-        case replayedPeople
+        case replayedPeople, inviterName
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -151,6 +154,7 @@ struct SharingState: Codable, Equatable {
         remoteInvites = try c.decodeIfPresent([String: RemoteInviteRecord].self, forKey: .remoteInvites) ?? [:]
         joining = try c.decodeIfPresent(JoinAttempt.self, forKey: .joining)
         replayedPeople = try c.decodeIfPresent(Bool.self, forKey: .replayedPeople) ?? false
+        inviterName = try c.decodeIfPresent(String.self, forKey: .inviterName)
     }
 }
 

@@ -59,6 +59,8 @@ final class AppState: ObservableObject {
     var canEdit: Bool { role != .viewer }
     var isSetUp: Bool { vault != nil && (settings != nil || link != nil) }
     var isWaitingToJoin: Bool { link != nil && link?.role != .keeper && settings == nil }
+    /// No Face ID while reading a code on a call, but only when nothing is stored on this phone yet (Fable L4).
+    var skipsLockWhileJoining: Bool { isWaitingToJoin && store.people().isEmpty }
 
     var settingsData: SettingsData {
         settings?.data ?? SettingsData(familyName: "Family")
@@ -257,8 +259,7 @@ final class AppState: ObservableObject {
                 let first = member.name.split(separator: " ").first.map(String.init) ?? ""
                 if !first.isEmpty { return first }
             }
-            if let saved = UserDefaults.standard.string(forKey: SyncEngine.inviterNameKey),
-               let name = Invite.displayName(saved) { return name }
+            if let saved = sync.inviterName, let name = Invite.displayName(saved) { return name }
             if let name = sync.joining?.invite?.hostName { return name }
         }
         return "the person who invited you"
