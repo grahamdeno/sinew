@@ -67,12 +67,12 @@ struct InboxView: View {
                 } else {
                     Text("What you've suggested. \(app.approverPhrase == "the person who invited you" ? "The person who invited you" : app.approverPhrase) approves each one before it joins the record.")
                         .font(.subheadline).foregroundStyle(Palette.muted)
-                    if sent.isEmpty { EmptyStateView(symbol: "paperplane", title: "Nothing sent yet", message: "Add a story, photo or detail and it shows here, and on that person's page, until it's approved.") }
+                    if sent.isEmpty { EmptyStateView(symbol: "paperplane", title: "Nothing waiting", message: app.canEdit ? "A story or photo you suggest shows here until it's added." : "Nothing is waiting.") }
                     ForEach(sent) { item in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack { Tag(text: item.payload?.kindLabel ?? "Item", kind: .plum); Spacer(); Text(item.createdAt, style: .relative).font(.caption).foregroundStyle(Palette.muted) }
                             Text(item.payload?.summary ?? "").font(.headline).foregroundStyle(Palette.ink)
-                            Text(PendingSuggestionCard.status(item, phrase: app.approverPhrase))
+                            Text(item.status == .approved ? "Added" : "\(app.approverPhrase.capitalizedFirst) hasn't added this yet")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(item.status == .approved ? Palette.sageInk : Palette.goldInk)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -80,7 +80,7 @@ struct InboxView: View {
                         .cardStyle()
                     }
                     if !sent.isEmpty {
-                        Text("Approved means it is in the family record on this iPhone. Waiting means it isn't yet. If they don't add it, this iPhone isn't told, so it stays on Waiting.")
+                        Text("\(app.approverPhrase.capitalizedFirst) hasn't added this yet.")
                             .font(.footnote).foregroundStyle(Palette.muted)
                     }
                 }
@@ -176,14 +176,19 @@ struct SuggestionCard: View {
                 }
             }
             if !item.note.isEmpty { Text("“\(item.note)”").font(.subheadline).italic().foregroundStyle(Palette.muted) }
-            HStack(spacing: 10) {
-                Button("Decline") {
-                    if let onDecline { onDecline() } else { Task { await sync.decline(item) } }
-                }.buttonStyle(SecondaryButtonStyle())
-                if item.payload.map({ !$0.isDeletion }) == true { Button("Edit") { editing = true }.buttonStyle(SecondaryButtonStyle()) }
-                Button("Approve") { Task { if await sync.approve(item) == nil { onApproved?() } } }.buttonStyle(GoldButtonStyle())
+            Button("Approve") { Task { if await sync.approve(item) == nil { onApproved?() } } }
+                .buttonStyle(GoldButtonStyle())
+                .disabled(sync.isSyncing)
+            Button("Decline") {
+                if let onDecline { onDecline() } else { Task { await sync.decline(item) } }
             }
+            .font(.subheadline).foregroundStyle(Palette.muted)
+            .frame(minHeight: 44)
             .disabled(sync.isSyncing)
+            if let payload = item.payload, !payload.isDeletion {
+                NavigationLink("Details") { SuggestionEditView(item: item, payload: payload) }
+                    .font(.subheadline)
+            }
         }
         .cardStyle()
         .sheet(isPresented: $editing) {

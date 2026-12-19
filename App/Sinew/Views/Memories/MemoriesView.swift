@@ -31,13 +31,15 @@ struct MemoriesView: View {
                 if part == .stories {
                     ForEach(waiting(.stories)) { PendingSuggestionCard(item: $0, phrase: app.approverPhrase) }
                     if stories.isEmpty && waiting(.stories).isEmpty {
-                        EmptyStateView(symbol: "mic", title: "Every family has stories", message: "Tap Record a story below. A grandparent telling one is a fine place to start.")
+                        EmptyStateView(symbol: "mic", title: "Every family has stories",
+                                       message: app.canEdit ? "Tap Record a story below." : "Stories your family saves show here.")
                     }
                     ForEach(stories) { StoryRow(story: $0, player: player) }
                 } else {
                     ForEach(waiting(.photos)) { PendingSuggestionCard(item: $0, phrase: app.approverPhrase) }
                     if photos.isEmpty && waiting(.photos).isEmpty {
-                        EmptyStateView(symbol: "photo.stack", title: "Your photo archive", message: "Tap Add photos below for scanned prints and old photos. Each stays locked on this iPhone.")
+                        EmptyStateView(symbol: "photo.stack", title: "Your photo archive",
+                                       message: app.canEdit ? "Tap Add photos below." : "Photos your family saves show here.")
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
                         ForEach(photos) { p in
@@ -55,12 +57,9 @@ struct MemoriesView: View {
         .screenBackground()
         .task { if !app.isKeeper { sync.reconcileOutgoingSuggestions() } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Both ways to add, always in the same place, whichever list is showing.
             if app.canEdit {
-                // Side by side when they fit; stacked at large text sizes.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { recordButton(fixed: true); photosButton(fixed: true) }
-                    VStack(spacing: 8) { recordButton(fixed: false); photosButton(fixed: false) }
+                Group {
+                    if part == .stories { recordButton(fixed: false) } else { photosButton(fixed: false) }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .background(.bar)

@@ -142,7 +142,7 @@ final class AppState: ObservableObject {
         container.mainContext.insert(FamilyLine(LineData(id: .sideA, name: sideA, colorIndex: 0, sortIndex: 0).cleaned))
         container.mainContext.insert(FamilyLine(LineData(id: .sideB, name: sideB, colorIndex: 1, sortIndex: 1).cleaned))
         try? container.mainContext.save()
-        showInterview = true
+        // The tree comes first. The guided questions stay a choice on the tree, not a cover over it.
         objectWillChange.send()
     }
 

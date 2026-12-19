@@ -98,6 +98,10 @@ struct FamilyCanvas: View {
         return p.side != lineFilter && p.side != .core
     }
 
+    /// Until the first parent is added, one box asks for a mother and the other empty boxes stay quiet.
+    private var quietBoxes: Bool {
+        app.isKeeper && graph.parents(of: rootID).isEmpty && people.contains { $0.id == rootID }
+    }
     private var isRootFocus: Bool { (focus?.id ?? rootID) == rootID }
     private var you: Bool { isRootFocus && app.isKeeper }
 
@@ -216,7 +220,9 @@ struct FamilyCanvas: View {
             EmptyBox(title: "Add parent's name", detail: "", compact: compact, width: w) { onName(p) }
                 .treeNode(n.key)
         case .slot(let s):
-            EmptyBox(title: s.title, detail: s.detail, compact: compact, width: w) { onAdd(s) }
+            EmptyBox(title: s.title, detail: "", compact: compact, width: w,
+                     emphasized: s.title == "Add your mother",
+                     quiet: quietBoxes && s.title != "Add your mother") { onAdd(s) }
                 .treeNode(n.key)
         }
     }
@@ -548,11 +554,8 @@ struct FamilyCanvas: View {
             let p = builder.rootParentPlacements()[index]
             o.side = p.side; o.isPrivate = p.isPrivate; o.newLine = p.newLine
         }
-        let detail: String
-        if o.isPrivate { detail = "Only you see them" }
-        else if let n = o.newLine, n.id == o.side { detail = n.name }
-        else { detail = o.side == .core ? "" : app.lineName(o.side) }
-        return TreeSlot(anchor: child, relation: .parent, options: o, title: "Add parent", detail: detail)
+        let title = (isKeeperChild && existing.isEmpty && index == 0) ? "Add your mother" : "Add parent"
+        return TreeSlot(anchor: child, relation: .parent, options: o, title: title, detail: "")
     }
 }
 
@@ -656,25 +659,28 @@ struct EmptyBox: View {
     let detail: String
     var compact = false
     var width: CGFloat = 108
+    var emphasized = false
+    var quiet = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(Palette.mulberryInk).accessibilityHidden(true)
-                Text(title).font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
+                Image(systemName: "plus.circle.fill").font(emphasized ? .largeTitle : .title3).foregroundStyle(Palette.mulberryInk).accessibilityHidden(true)
+                Text(title).font(emphasized ? .subheadline.weight(.semibold) : .caption.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
                     .multilineTextAlignment(.center).lineLimit(3)
                 if !detail.isEmpty { Text(detail).font(.caption2).foregroundStyle(Palette.muted).multilineTextAlignment(.center) }
             }
-            .frame(width: width)
-            .frame(minHeight: min(width, 120))
+            .frame(width: emphasized ? width + 16 : width)
+            .frame(minHeight: emphasized ? 140 : min(width, 120))
             .padding(6)
-            .background(Palette.plumTint.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Palette.plumTint.opacity(quiet ? 0.25 : 0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Palette.mulberryInk, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                .stroke(Palette.mulberryInk.opacity(quiet ? 0.35 : 1), style: StrokeStyle(lineWidth: emphasized ? 2.5 : 1.5, dash: [5, 4])))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(quiet ? 0.45 : 1)
         .accessibilityLabel(detail.isEmpty ? title : "\(title), \(detail)")
     }
 }

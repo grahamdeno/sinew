@@ -22,6 +22,7 @@ struct TreeView: View {
     private var showList: Bool { typeSize.isAccessibilitySize && !drawnAnyway }
     @State private var naming: PersonData?
     @State private var inviting = false
+    @State private var showQuestions = false
 
     struct QuickAddTarget: Identifiable {
         let id = UUID(); let anchor: PersonData; let relation: AddRelation; var options: AddOptions? = nil
@@ -32,6 +33,10 @@ struct TreeView: View {
     private var rootID: UUID? { app.keeperPersonID ?? people.first(where: { $0.side == .core })?.id ?? people.first?.id }
 
     /// Each person's first photo, as their portrait.
+    private var sentWaiting: Int {
+        suggestions.filter { !$0.isIncoming && $0.status != .approved && $0.status != .declined }.count
+    }
+
     private var portraits: [UUID: UUID] {
         var out: [UUID: UUID] = [:]
         for ph in photos { for id in ph.personIDs where out[id] == nil { out[id] = ph.attachmentID } }
@@ -62,6 +67,11 @@ struct TreeView: View {
         }
         .screenBackground()
         .safeAreaInset(edge: .top, spacing: 0) {
+            if app.isKeeper && people.count < 4 {
+                Button("Answer a few questions") { showQuestions = true }
+                    .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+            }
             let pending = PendingPeople.waiting(suggestions) { app.store.person($0) != nil }
             if !showList, app.role == .contributor, !pending.isEmpty {
                 PendingPeopleBanner(items: pending, phrase: app.approverPhrase)
@@ -117,17 +127,22 @@ struct TreeView: View {
                         .accessibilityLabel("Invite family")
                 }
             }
+            if app.role == .contributor, sentWaiting > 0 {
+                ToolbarItem(placement: .bottomBar) {
+                    NavigationLink("Waiting (\(sentWaiting))") { InboxView() }
+                }
+            }
         }
-        .navigationDestination(for: UUID.self) { id in
-            PersonView(personID: id, onCenter: { focusID = id })
-        }
+        .navigationDestination(for: UUID.self) { PersonView(personID: $0) }
         .navigationDestination(item: $openID) { id in
             // The page grows out of the tapped box, and shrinks back into it on Back.
-            PersonView(personID: id, onCenter: { focusID = id; openID = nil })
-                .navigationTransition(.zoom(sourceID: id, in: zoom))
+            PersonView(personID: id).navigationTransition(.zoom(sourceID: id, in: zoom))
         }
         .sheet(isPresented: $inviting) {
             NavigationStack { InviteSetupView() }
+        }
+        .sheet(isPresented: $showQuestions) {
+            NavigationStack { FamilyInterviewView() }
         }
         .sheet(isPresented: $showEveryone, onDismiss: { searchFirst = false }) {
             NavigationStack {

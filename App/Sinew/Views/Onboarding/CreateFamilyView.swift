@@ -6,9 +6,8 @@ struct CreateFamilyView: View {
     @EnvironmentObject private var app: AppState
     @State private var givenName = ""
     @State private var surname = ""
-    @State private var sideA = "Mom's side"
-    @State private var sideB = "Dad's side"
     @State private var error: String?
+    @State private var restoring = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -19,13 +18,11 @@ struct CreateFamilyView: View {
             } header: { Text("What's your name?") } footer: {
                 Text("You're the center of your tree. Next you'll add the people around you.")
             }
-            Section {
-                TextField("One side of the family", text: $sideA)
-                TextField("The other side", text: $sideB)
-            } header: { Text("The two sides") } footer: {
-                Text("These start as Mom's side and Dad's side. Change them if those words don't fit, such as a parent's family. You can rename them anytime in Settings.")
-            }
             if let error { Text(error).foregroundStyle(Palette.error) }
+            Section {
+                Button("Restore from a backup") { restoring = true }
+                    .font(.subheadline)
+            }
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
@@ -37,16 +34,15 @@ struct CreateFamilyView: View {
                 .padding()
         }
         .onAppear { focused = true }
+        .navigationDestination(isPresented: $restoring) { RestoreView() }
     }
 
     private func create() {
         do {
             _ = try app.createVault()
             let first = givenName.trimmingCharacters(in: .whitespaces), last = surname.trimmingCharacters(in: .whitespaces)
-            let one = sideA.trimmingCharacters(in: .whitespacesAndNewlines)
-            let other = sideB.trimmingCharacters(in: .whitespacesAndNewlines)
             app.startFamily(familyName: "The \(last.isEmpty ? first : last) family", myGivenName: first, myFamilyName: last,
-                            sideA: one.isEmpty ? "Mom's side" : one, sideB: other.isEmpty ? "Dad's side" : other)
+                            sideA: "Mom's side", sideB: "Dad's side")
         } catch { self.error = "Couldn't finish setting up this iPhone. Try again." }
     }
 }

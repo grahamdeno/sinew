@@ -37,16 +37,16 @@ struct VaultView: View {
                         .background(Palette.brandSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     .disabled(!VNDocumentCameraViewController.isSupported)
-                    // Papers that are already on the phone: a PDF from Files, or photos of pages.
-                    HStack(spacing: Space.m) {
-                        Button { importingFile = true } label: { Label("From Files", systemImage: "folder") }
-                            .buttonStyle(SecondaryButtonStyle())
+                    HStack(spacing: 16) {
+                        Button("From Files") { importingFile = true }
                         PhotosPicker(selection: $photoItems, maxSelectionCount: 20, matching: .images) {
-                            Label("From Photos", systemImage: "photo.on.rectangle")
+                            Text("From Photos")
                         }
-                        .buttonStyle(SecondaryButtonStyle())
                     }
+                    .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                    .frame(minHeight: 44)
                 }
+                if !documents.isEmpty {
                 SectionLabel(text: "Browse")
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                     ForEach(DocumentCategory.allCases) { c in
@@ -61,6 +61,7 @@ struct VaultView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                }
                 }
                 if !documents.isEmpty {
                     SectionLabel(text: "Recently added")
@@ -276,8 +277,10 @@ struct DocumentEditor: View {
 
     var body: some View {
         Form {
-            Section("Document") {
+            Section {
                 TextField("Title, for example Birth certificate", text: $draft.title)
+                    .font(.headline)
+                DisclosureGroup("More about this paper") {
                 // The guessed kind is already selected; any other kind is one tap.
                 VStack(alignment: .leading, spacing: Space.s) {
                     Text("Kind").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
@@ -294,6 +297,7 @@ struct DocumentEditor: View {
                 TextField("Year", text: $draft.yearLabel)
                 NavigationLink { PeoplePicker(selection: $draft.personIDs) } label: {
                     LabeledContent("About", value: draft.personIDs.isEmpty ? "Choose" : "\(draft.personIDs.count) people")
+                }
                 }
             }
             Section {

@@ -25,6 +25,8 @@ struct FamilyInterviewView: View {
     @State private var partnersOptions = AddOptions(side: .sideB)
     @State private var addedCount = 0
     @State private var saving = false
+    /// Parents get one extra screen: are they still living? Everyone else is saved from the name.
+    @State private var askingLiving = false
     @FocusState private var focused: UUID?
 
     enum Step: Equatable {
@@ -50,6 +52,8 @@ struct FamilyInterviewView: View {
             } else if root == nil {
                 EmptyStateView(symbol: "person.crop.circle.badge.plus", title: "Add yourself first",
                                message: "The interview builds the tree out from you.")
+            } else if askingLiving, let step = current, let anchor = anchor(for: step) {
+                livingForm(step, anchor: anchor)
             } else if let step = current, let anchor = anchor(for: step) {
                 form(step, anchor: anchor)
             } else {
@@ -88,7 +92,6 @@ struct FamilyInterviewView: View {
                         .tint(Palette.mulberryInk)
                         .accessibilityHidden(true)
                     Text(question(step, anchor: anchor)).font(Typeface.serif(26, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
-                    Text(hint(step, anchor: anchor)).font(.subheadline).foregroundStyle(Palette.muted)
                     let known = alreadyRecorded(step, anchor: anchor)
                     if !known.isEmpty {
                         Text("Already recorded: \(known)").font(.subheadline).foregroundStyle(Palette.ink)
@@ -105,25 +108,9 @@ struct FamilyInterviewView: View {
                             .focused($focused, equals: entry.id)
                             .submitLabel(.next)
                             .onSubmit { addRowIfNeeded(step, after: entry.id) }
-                        AdaptiveRow {
-                            TextField("Last name", text: $entry.familyName)
-                            TextField("Born", text: $entry.birthYear).keyboardType(.numberPad).frame(minWidth: 64, maxWidth: 140)
-                                .accessibilityLabel("Birth year")
-                        }
-                        // Asked once, while adding, so a birth surname isn't lost (change 41).
-                        if relation(for: step) == .partner || relation(for: step) == .parent {
-                            TextField("Last name at birth (if different)", text: $entry.birthName)
-                        }
-                        if relation(for: step) == .parent {
-                            LivingChoice(name: entry.givenName, answered: $entry.livingAnswered, isLiving: $entry.isLiving)
-                        } else {
-                            Toggle("Still living", isOn: $entry.isLiving).tint(Palette.mulberry)
-                        }
-                        if !entry.isLiving && (relation(for: step) != .parent || entry.livingAnswered) {
-                            TextField("Year of death (if you know it)", text: $entry.deathYear)
-                                .keyboardType(.numberPad)
-                                .accessibilityLabel("Year of death")
-                        }
+                        TextField("Last name", text: $entry.familyName)
+                            .font(.subheadline)
+                            .foregroundStyle(Palette.muted)
                     }
                     .padding(.vertical, 4)
                 }
@@ -131,20 +118,16 @@ struct FamilyInterviewView: View {
                     Button { addRow(step) } label: { Label("Add another", systemImage: "plus") }
                 }
             }
-            if step == .partnersParents {
-                Section {
-                    PlacementPicker(title: "Family line", options: $partnersOptions,
-                                    newLineName: "\(anchor.givenName)'s family")
-                } footer: {
-                    Text("Your partner's family gets its own line, so you choose later which relatives see it.")
-                }
-            }
             Section {
-                Button(entries.contains { !$0.person.isEmpty } ? "Save and continue" : "Skip this question") {
-                    Task { await saveAndContinue(step, anchor: anchor) }
+                Button(entries.contains { !$0.person.isEmpty } ? "Save and continue" : "Skip") {
+                    if relation(for: step) == .parent && entries.contains(where: { !$0.person.isEmpty }) {
+                        askingLiving = true
+                    } else {
+                        Task { await saveAndContinue(step, anchor: anchor) }
+                    }
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(saving || !livingReady(step))
+                .disabled(saving)
                 .listRowBackground(Color.clear)
                 if addedCount > 0 && stepIndex + 1 < steps.count && !entries.contains(where: { !$0.person.isEmpty }) {
                     // Stop with what is already in; the rest can be done later from Settings.
@@ -157,6 +140,36 @@ struct FamilyInterviewView: View {
         }
         .scrollContentBackground(.hidden)
         .id(stepIndex)
+    }
+
+    private func livingForm(_ step: Step, anchor: PersonData) -> some View {
+        let named = entries.filter { !$0.person.isEmpty }
+        return Form {
+            Section {
+                Text("Are they still living?").font(Typeface.serif(26, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                    .listRowBackground(Color.clear)
+            }
+            Section {
+                ForEach($entries) { $entry in
+                    if !entry.person.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            LivingChoice(name: entry.givenName, answered: $entry.livingAnswered, isLiving: $entry.isLiving)
+                            if entry.livingAnswered && !entry.isLiving {
+                                TextField("Year of death (if you know it)", text: $entry.deathYear)
+                                    .keyboardType(.numberPad)
+                            }
+                        }
+                    }
+                }
+            }
+            Section {
+                Button("Save and continue") { Task { await saveAndContinue(step, anchor: anchor) } }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(saving || named.contains { !$0.livingAnswered })
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .scrollContentBackground(.hidden)
     }
 
     /// A calm finish that says what was made: people, generations and family lines. No confetti.
@@ -230,22 +243,6 @@ struct FamilyInterviewView: View {
         }
     }
 
-    private func hint(_ step: Step, anchor a: PersonData) -> String {
-        switch step {
-        case .partner: return "Your current partner. Add former or late partners from the tree, where you can mark them as former."
-        case .rootParents: return "A new family line is named after the parent on it. You can rename lines in Settings."
-        case .rootSiblings: return "They're linked to your parents automatically. Add half brothers or sisters later from their profile."
-        case .rootChildren:
-            let current = graph.currentPartners(of: a.id).compactMap { id in people.first { $0.id == id }?.givenName }
-            return current.count == 1
-                ? "They're linked to you and \(current[0]). For children with someone else, use \"Add child\" on the tree."
-                : "They're linked to you. To link the other parent, use \"Add child\" on the tree."
-        case .grandparents: return "Your grandparents on \(sideName(a.side))."
-        case .auntsUncles: return "Your aunts and uncles on \(sideName(a.side))."
-        case .partnersParents: return "Your partner's family. Choose below who can see them."
-        }
-    }
-
     private func placeholder(_ step: Step, index: Int) -> String {
         switch step {
         case .rootParents, .grandparents, .partnersParents: return index == 0 ? "First parent's first name" : "Second parent's first name"
@@ -265,20 +262,12 @@ struct FamilyInterviewView: View {
         return ids.compactMap { id in people.first { $0.id == id }?.givenName }.joined(separator: ", ")
     }
 
-    private func sideName(_ side: Side) -> String {
-        side == .core ? "your immediate family" : app.lineName(side)
-    }
-
     // MARK: Entry rows
 
     private func suggestedFamilyName(_ step: Step) -> String {
         guard let a = anchor(for: step) else { return "" }
         // Parents and brothers or sisters get the anchor's last name at birth, when known (change 42).
         return PersonNames.suggestedSurname(for: relation(for: step), anchor: a)
-    }
-
-    private func livingReady(_ step: Step) -> Bool {
-        relation(for: step) != .parent || entries.allSatisfy { $0.person.isEmpty || $0.livingAnswered }
     }
 
     private func blankEntry(_ step: Step) -> QuickEntry {
@@ -352,6 +341,7 @@ struct FamilyInterviewView: View {
         // Steps are recomputed from the updated working copy; move past the one just answered.
         let order = { (x: Step) in allSteps.firstIndex(of: x) ?? 0 }
         stepIndex = steps.firstIndex { order($0) > order(step) } ?? steps.count
+        askingLiving = false
         resetEntries()
     }
 

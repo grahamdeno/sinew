@@ -33,7 +33,7 @@ struct JoinFamilyView: View {
                 Section {
                     TextField("Your name", text: $name).textContentType(.name)
                 } header: { Text("How the family will see you") }
-                footer: { Text("Your name is locked on this iPhone before it is sent. Only \(hostPhrase) can read it.") }
+                footer: { Text(hostPhrase == "the person who invited you" ? "Only the family organizer can read this." : "Only \(hostPhrase) can read this.") }
             } else {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
@@ -54,9 +54,11 @@ struct JoinFamilyView: View {
                         .tint(Palette.mulberry)
                         .controlSize(.large)
                     }
-                    Button { startScan() } label: { Label("Scan the code on their iPhone", systemImage: "qrcode.viewfinder") }
+                    Button("I'm sitting with them") { startScan() }
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
                 } footer: {
-                    Text("Someone texted you: paste the message. You're with them: scan the code on their iPhone.")
+                    Text("Paste the message they texted you.")
                 }
                 if cameraDenied {
                     Section {
@@ -152,7 +154,7 @@ struct JoinWaitingView: View {
                         .font(.headline).foregroundStyle(Palette.plumNoir).multilineTextAlignment(.center)
                     Text(code).font(.system(size: 44, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.plumNoir)
                         .accessibilityLabel("The 6 numbers. \(code.filter(\.isNumber).map { String($0) }.joined(separator: " "))")
-                    Text("\(app.approverPossessive.capitalizedFirst) iPhone has a box for these numbers. If they say the numbers don't match, tap Cancel request below.")
+                    Text("Read these to \(app.approverPhrase).")
                         .font(.footnote).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
                 } else {
                     Text("Stay on this screen. \(app.approverPhrase.capitalizedFirst) will call you when the 6 numbers appear.")
@@ -162,16 +164,16 @@ struct JoinWaitingView: View {
                 Text("Their screen should show \(code)").font(.headline).foregroundStyle(Palette.plumNoir)
             }
             if let e = sync.lastError { Text(e).foregroundStyle(Palette.error).multilineTextAlignment(.center) }
-            Button("Check now") { Task { await app.refreshSharing() } }.buttonStyle(SecondaryButtonStyle()).padding(.horizontal, 60)
-            Button("Cancel request", role: .destructive) { confirmCancel = true }.font(.subheadline)
-                .frame(minHeight: 44)
             Spacer()
+            Button("Stop waiting") { confirmCancel = true }
+                .font(.subheadline).foregroundStyle(Palette.muted)
+                .frame(minHeight: 44)
         }
         .padding(24)
-        .confirmationDialog("Cancel your request to join?", isPresented: $confirmCancel, titleVisibility: .visible) {
-            Button("Cancel request", role: .destructive) { app.eraseAll() }
+        .confirmationDialog("Stop waiting to join?", isPresented: $confirmCancel, titleVisibility: .visible) {
+            Button("Stop waiting", role: .destructive) { app.eraseAll() }
             Button("Keep waiting", role: .cancel) {}
-        } message: { Text("You can ask \(app.approverPhrase) for a new code later.") }
+        } message: { Text("You can ask \(app.approverPhrase) for a new invitation later.") }
         .task {
             while !Task.isCancelled && app.isWaitingToJoin {
                 if sync.joining != nil { await sync.advanceRemoteJoin() }

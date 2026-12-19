@@ -19,6 +19,7 @@ struct QuickAddSheet: View {
     @State private var secondParent: AddOptions?
     @State private var note = ""
     @State private var saving = false
+    @State private var askingLiving = false
     @FocusState private var focused: UUID?
     /// A typed name that matches someone already in the tree: link them instead of adding a second copy.
     @State private var linkingMatch: MatchLink?
@@ -57,11 +58,6 @@ struct QuickAddSheet: View {
     }
     private var filled: [QuickPerson] { entries.map(\.person).filter { !$0.isEmpty } }
 
-    /// Parents and grandparents are not saved as living until someone answers.
-    private var livingReady: Bool {
-        relation != .parent || entries.allSatisfy { $0.person.isEmpty || $0.livingAnswered }
-    }
-
     /// After a match was linked, its typed row goes; when nothing typed is left, the sheet closes.
     private func dropLinkedEntries() {
         guard let m = lastMatch else { return }
@@ -74,6 +70,14 @@ struct QuickAddSheet: View {
     }
 
     var body: some View {
+        if askingLiving {
+            livingStep
+        } else {
+            nameForm
+        }
+    }
+
+    private var nameForm: some View {
         Form {
             Section {
                 ForEach($entries) { $entry in
@@ -81,29 +85,10 @@ struct QuickAddSheet: View {
                         TextField("First name", text: $entry.givenName)
                             .font(.headline)
                             .focused($focused, equals: entry.id)
-                            .submitLabel(.next)
-                            .onSubmit { addRowIfNeeded(after: entry.id) }
-                        AdaptiveRow {
-                            TextField("Last name", text: $entry.familyName)
-                            TextField("Born", text: $entry.birthYear)
-                                .keyboardType(.numberPad)
-                                .frame(minWidth: 64, maxWidth: 140)
-                                .accessibilityLabel("Birth year")
-                        }
-                        // Asked once, while adding, so a birth surname isn't lost (change 41).
-                        if relation == .partner || relation == .parent {
-                            TextField("Last name at birth (if different)", text: $entry.birthName)
-                        }
-                        if relation == .parent {
-                            LivingChoice(name: entry.givenName, answered: $entry.livingAnswered, isLiving: $entry.isLiving)
-                        } else {
-                            Toggle("Still living", isOn: $entry.isLiving).tint(Palette.mulberry)
-                        }
-                        if !entry.isLiving && (relation != .parent || entry.livingAnswered) {
-                            TextField("Year of death (if you know it)", text: $entry.deathYear)
-                                .keyboardType(.numberPad)
-                                .accessibilityLabel("Year of death")
-                        }
+                            .submitLabel(.done)
+                        TextField("Last name", text: $entry.familyName)
+                            .font(.subheadline)
+                            .foregroundStyle(Palette.muted)
                         ForEach(matches(for: entry)) { match in
                             Button {
                                 let m = MatchLink(entryID: entry.id, personID: match.id)
@@ -134,55 +119,6 @@ struct QuickAddSheet: View {
                 }
             }
 
-            if relation == .child, let binding = optionsBinding, !graph.partners(of: anchor.id).isEmpty {
-                Section {
-                    Picker("Other parent", selection: binding.otherParentID) {
-                        ForEach(graph.partners(of: anchor.id), id: \.self) { id in
-                            Text(partnerLabel(id)).tag(UUID?.some(id))
-                        }
-                        if let preset = options?.otherParentID, !graph.partners(of: anchor.id).contains(preset) {
-                            Text(name(preset) ?? "Other parent").tag(UUID?.some(preset))
-                        }
-                        Text("Someone else, or not recorded").tag(UUID?.none)
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                } header: { Text("Who is the other parent?") }
-            }
-            if relation == .partner, let binding = optionsBinding {
-                Section {
-                    Toggle("Former or late partner", isOn: binding.ended).tint(Palette.mulberry)
-                } footer: {
-                    Text("Divorced, separated or widowed. Children are still linked to both parents.")
-                }
-            }
-
-            if let binding = optionsBinding {
-                Section {
-                  DisclosureGroup(isExpanded: $showOptions) {
-                    PlacementPicker(title: twoParents ? "First parent's family line" : "Family line", options: binding,
-                                    allowPrivate: app.isKeeper, newLineName: "\(anchor.givenName)'s family")
-                    if twoParents, let second = secondBinding {
-                        PlacementPicker(title: "Second parent's family line", options: second, allowPrivate: app.isKeeper,
-                                        newLineName: "\(anchor.givenName)'s family")
-                    }
-                    linkToggles(binding)
-                    if relation != .partner {
-                        Picker("How they're related", selection: binding.qualifier) {
-                            ForEach(RelationshipQualifier.allCases) { Text($0.label).tag($0) }
-                        }
-                    }
-                  } label: {
-                    Text("Family line and how they're related").frame(minHeight: 44)
-                  }
-                } footer: { Text(sideFooter(binding.wrappedValue)) }
-            }
-
-            if app.role == .contributor {
-                Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
-                    Text("Your additions wait until \(app.approverPhrase) approves them.")
-                }
-            }
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
@@ -196,7 +132,9 @@ struct QuickAddSheet: View {
                 .presentationDetents([.medium, .large])
         }
         .bottomAction(app.role == .contributor ? "Suggest" : "Save",
-                      disabled: filled.isEmpty || saving || maxEntries == 0 || !livingReady) { Task { await save() } }
+                      disabled: filled.isEmpty || saving || maxEntries == 0) {
+            if relation == .parent { askingLiving = true } else { Task { await save() } }
+        }
         .onAppear {
             if options == nil {
                 options = preset ?? builder.defaultOptions(for: relation, of: anchor)
@@ -221,6 +159,33 @@ struct QuickAddSheet: View {
                 focused = entries[0].id
             }
         }
+    }
+
+    private var livingStep: some View {
+        let named = entries.filter { !$0.person.isEmpty }
+        return Form {
+            Section {
+                ForEach($entries) { $entry in
+                    if !entry.person.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            LivingChoice(name: entry.givenName, answered: $entry.livingAnswered, isLiving: $entry.isLiving)
+                            if entry.livingAnswered && !entry.isLiving {
+                                TextField("Year of death (if you know it)", text: $entry.deathYear).keyboardType(.numberPad)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .screenBackground()
+        .navigationTitle("Still living?")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Back") { askingLiving = false } }
+        }
+        .bottomAction(app.role == .contributor ? "Suggest" : "Save",
+                      disabled: saving || named.contains { !$0.livingAnswered }) { Task { await save() } }
     }
 
     private var twoParents: Bool { relation == .parent && entries.count == 2 }

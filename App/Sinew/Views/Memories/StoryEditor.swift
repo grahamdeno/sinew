@@ -34,6 +34,55 @@ struct StoryEditor: View {
     }
 
     var body: some View {
+        if isNew { newStory } else { editForm }
+    }
+
+    private var newStory: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(StoryPrompts.all[promptIndex].0)
+                .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+            Text(StoryPrompts.all[promptIndex].1).foregroundStyle(Palette.muted)
+            Button("A different idea") { promptIndex = (promptIndex + 1) % StoryPrompts.all.count }
+                .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+            if mode == .written {
+                TextField("Write it the way they'd tell it", text: $draft.body, axis: .vertical).lineLimit(6...16)
+                Button("Speak it instead") { mode = .voice }.font(.subheadline).foregroundStyle(Palette.muted)
+            } else if draft.audioID != nil && !recorder.isRecording {
+                Label("Recorded, \(Int(draft.durationSeconds)) seconds", systemImage: "waveform").foregroundStyle(Palette.sageInk)
+                DisclosureGroup("Add details") { detailFields }
+            } else {
+                Spacer()
+                recordButton
+                Button("Write it instead") { mode = .written }
+                    .font(.subheadline).foregroundStyle(Palette.muted)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            if recorder.permissionDenied {
+                Text("Sinew needs the microphone to record. You can allow it in Settings.").foregroundStyle(Palette.error)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .screenBackground()
+        .navigationTitle("New story")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { recorder.cancel(); discardUnsavedRecording(); dismiss() }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if mode == .written || draft.audioID != nil {
+                Button(app.role == .contributor ? "Suggest" : "Save") { Task { await save() } }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!canSave)
+                    .padding()
+                    .background(.bar)
+            }
+        }
+    }
+
+    private var editForm: some View {
         Form {
             if isNew {
                 Picker("How", selection: $mode) {

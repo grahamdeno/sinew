@@ -91,10 +91,7 @@ struct MembersView: View {
                     }
                 }
                 Section {
-                    Button("Invite a relative", systemImage: "person.badge.plus") {
-                        // The recovery code must be saved before anyone else depends on this record.
-                        if app.recoveryCodeSaved { inviting = true } else { inviteAfterCode = true; savingCode = true }
-                    }
+                    Button("Invite a relative", systemImage: "person.badge.plus") { inviting = true }
                     // Changes are shared automatically; a manual retry only when something didn't go through.
                     if sync.lastError != nil || !sync.pendingRemovals.isEmpty {
                         Button(sync.isSyncing ? "Sharing…" : "Try again", systemImage: "arrow.triangle.2.circlepath") {
@@ -229,6 +226,7 @@ struct InviteView: View {
     @State private var shareText: String?
     @State private var remoteID: String?
     @State private var makingLink = false
+    @State private var showAccess = false
     /// Set when the invite starts from a person's page.
     /// Shown when this invitation is step 3 of the first-time setup.
     var stepLabel: String? = nil
@@ -314,40 +312,41 @@ struct InviteView: View {
                 }
             }
             if invite == nil {
-                Section {
-                    Picker("Who is this?", selection: $personID) {
-                        Text("Not in the tree yet").tag(UUID?.none)
-                        ForEach(people) { Text($0.fullName).tag(UUID?.some($0.id)) }
+                if presetPersonID == nil {
+                    Section {
+                        Picker("Who is this?", selection: $personID) {
+                            Text("Not in the tree yet").tag(UUID?.none)
+                            ForEach(people) { Text($0.fullName).tag(UUID?.some($0.id)) }
+                        }
                     }
-                } footer: { Text("Choosing them turns on their own family line below.") }
-                Section {
-                    ForEach(app.lines) { l in
-                        Toggle(l.name, isOn: Binding(get: { shared.contains(l.id) },
-                                                     set: { if autoLine == l.id { autoLine = nil }
-                                                            if $0 { shared.insert(l.id) } else { shared.remove(l.id) } }))
-                            .tint(Palette.mulberry)
+                } else {
+                    Section {
+                        Text(navigationTitle).font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                            .listRowBackground(Color.clear)
                     }
-                    Label("Your private items stay with you", systemImage: "lock.fill").foregroundStyle(Palette.muted)
-                } header: { Text("What can they see?") } footer: {
-                    Text("Everyone invited sees your immediate family. Health for your immediate family and children stays private unless you share an entry. Relatives can see how many family lines there are, but not the names or people in lines they aren't given.")
                 }
                 Section {
-                    Picker("Access", selection: $role) {
-                        Text("View only").tag(Role.viewer)
-                        Text("Can contribute").tag(Role.contributor)
+                    DisclosureGroup("Change what they can see", isExpanded: $showAccess) {
+                        ForEach(app.lines) { l in
+                            Toggle(l.name, isOn: Binding(get: { shared.contains(l.id) },
+                                                         set: { if autoLine == l.id { autoLine = nil }
+                                                                if $0 { shared.insert(l.id) } else { shared.remove(l.id) } }))
+                                .tint(Palette.mulberry)
+                        }
+                        Picker("Access", selection: $role) {
+                            Text("View only").tag(Role.viewer)
+                            Text("Can suggest").tag(Role.contributor)
+                        }
                     }
-                    .pickerStyle(.segmented)
-                .sensoryFeedback(.selection, trigger: role)
-                } footer: {
-                    if role == .contributor { Text("Anything they add waits in your Inbox until you approve it.") }
                 }
             } else if let invite {
                 Section {
                     QRCodeView(text: invite.url.absoluteString)
                         .frame(minWidth: 220, maxWidth: 300, minHeight: 220, maxHeight: 300).frame(maxWidth: .infinity).padding(.vertical)
-                    Text("They open Sinew on their iPhone, tap I have an invitation, and scan this code. It works once and expires in 24 hours.")
+                    Text("They open Sinew, tap Yes, I have an invitation, and scan this code. It works once and expires in 24 hours.")
                         .font(.subheadline).foregroundStyle(Palette.muted)
-                    Label("Key shared in person", systemImage: "person.2.wave.2").foregroundStyle(Palette.sageInk)
+                    Text("Your recovery code is in Settings, under Keep it safe.")
+                        .font(.footnote).foregroundStyle(Palette.muted)
                 }
                 Section("Waiting for them") {
                     if candidates.isEmpty { HStack { ProgressView(); Text("Watching for their request…").foregroundStyle(Palette.muted) } }
@@ -372,15 +371,15 @@ struct InviteView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if invite == nil {
+                let who = chosenName.isEmpty ? "them" : chosenName
                 VStack(spacing: 8) {
-                    Button("Show code to scan here", systemImage: "qrcode") {
+                    Button(makingLink ? "Making the text…" : "Text \(who)") { sendLink() }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(makingLink)
+                    Button(who == "them" ? "They're here" : "\(who) is here with me") {
                         do { invite = try sync.makeInvite(role: role, scopes: scopes) } catch { self.error = "Only the iPhone that shares the family can invite." }
                     }
-                    .buttonStyle(PrimaryButtonStyle())
-                    // Each link is a new invitation, never the code on screen (K1).
-                    Button(makingLink ? "Making the link…" : "Send by Messages", systemImage: "message") { sendLink() }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .disabled(makingLink)
+                    .buttonStyle(SecondaryButtonStyle())
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .background(.bar)

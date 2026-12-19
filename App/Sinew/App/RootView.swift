@@ -81,15 +81,14 @@ struct MainTabs: View {
         TabView {
             NavigationStack { TreeView().accountButton() }
                 .tabItem { Label("Family", systemImage: "tree") }
+                .badge(app.isKeeper ? 0 : sentWaiting)
             NavigationStack { MemoriesView().accountButton() }
                 .tabItem { Label("Memories", systemImage: "book.closed") }
-            NavigationStack { VaultView().accountButton() }
-                .tabItem { Label("Papers", systemImage: "doc.text") }
-            NavigationStack { HealthView().accountButton() }
-                .tabItem { Label("Health", systemImage: "heart.text.square") }
-            NavigationStack { InboxView().accountButton() }
-                .tabItem { Label(app.isKeeper ? "Inbox" : "Waiting", systemImage: "tray") }
-                .badge(app.isKeeper ? waiting : sentWaiting)
+            if app.isKeeper {
+                NavigationStack { InboxView().accountButton() }
+                    .tabItem { Label("Inbox", systemImage: "tray") }
+                    .badge(waiting)
+            }
         }
         // "Record a story" from Siri, Spotlight or the Action button. Viewers can't add, so it just opens the app.
         .sheet(isPresented: $recordingStory) { NavigationStack { StoryEditor(about: storyAbout.map { [$0] } ?? []) } }

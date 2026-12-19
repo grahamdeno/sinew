@@ -72,8 +72,9 @@ struct HealthView: View {
                 }
                 Text("Sinew keeps what your family reports. It isn't medical advice and doesn't diagnose anything. Talk to your doctor about what your family history means for you.")
                     .font(.caption).foregroundStyle(Palette.muted)
-                Button { confirmShare = true } label: { Label("Share summary with my doctor", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(PrimaryButtonStyle())
+                Button("Share summary with my doctor") { confirmShare = true }
+                    .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                    .frame(minHeight: 44)
                     .disabled(conditions.isEmpty)
             }
             .padding(20)
@@ -205,24 +206,20 @@ struct ConditionEditor: View {
             }
             Section("Condition") {
                 TextField("For example heart attack, type 2 diabetes", text: $draft.name)
-                Picker("Kind", selection: $draft.category) { ForEach(ConditionCategory.allCases) { Text($0.label).tag($0) } }
-                TextField("Age when it started", text: $onset).keyboardType(.numberPad)
-                TextField("Outcome or treatment", text: $draft.outcome)
-                if original?.isCauseOfDeath == true || person?.isLiving != true { Toggle("Cause of death", isOn: $draft.isCauseOfDeath) }
-            }
-            Section("How sure") {
-                Picker("How sure", selection: $draft.confidence) {
-                    ForEach(Confidence.allCases) { Text($0.question).tag($0) }
-                }
-                .pickerStyle(.inline).labelsHidden()
-                TextField("Source, for example Mom", text: $draft.source)
-            }
-            if app.isKeeper {
-                Section {
-                    Picker("Who can see", selection: $draft.sharing) { ForEach(HealthSharing.allCases) { Text($0.label).tag($0) } }
-                    AudienceLabel(scope: app.store.policy.scope(for: .condition(draft)))
-                } footer: {
-                    Text(draft.sharing.detail)
+                    .font(.headline)
+                DisclosureGroup("More details") {
+                    Picker("Kind", selection: $draft.category) { ForEach(ConditionCategory.allCases) { Text($0.label).tag($0) } }
+                    TextField("Age when it started", text: $onset).keyboardType(.numberPad)
+                    TextField("Outcome or treatment", text: $draft.outcome)
+                    if original?.isCauseOfDeath == true || person?.isLiving != true { Toggle("Cause of death", isOn: $draft.isCauseOfDeath) }
+                    Picker("How sure", selection: $draft.confidence) {
+                        ForEach(Confidence.allCases) { Text($0.question).tag($0) }
+                    }
+                    TextField("Source, for example Mom", text: $draft.source)
+                    if app.isKeeper {
+                        Picker("Who can see", selection: $draft.sharing) { ForEach(HealthSharing.allCases) { Text($0.label).tag($0) } }
+                        Text(draft.sharing.detail).font(.caption).foregroundStyle(Palette.muted)
+                    }
                 }
             }
             if needsConsent {

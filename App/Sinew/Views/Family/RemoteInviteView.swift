@@ -109,7 +109,7 @@ struct RemoteInviteView: View {
         } else {
             Section {
                 HStack { ProgressView(); Text("Waiting for \(name) to open the invitation…").foregroundStyle(Palette.muted) }
-            } footer: { Text("It works for one person and expires 24 hours after you sent it. You can leave this screen; it's under Family sharing.") }
+            } footer: { Text("It works for one person and expires in 24 hours. Your recovery code is in Settings, under Keep it safe.") }
         }
         if !rec.dead && !rec.added {
             Section { Button("Cancel invitation", role: .destructive) { confirmCancel = true } }
