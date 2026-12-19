@@ -421,7 +421,9 @@ struct Invite: Equatable {
     static func displayName(_ raw: String) -> String? {
         var allowed = CharacterSet.letters
         allowed.insert(charactersIn: " -'’.")
-        let spaced = raw.unicodeScalars.map { CharacterSet.whitespacesAndNewlines.contains($0) ? " " : $0 }
+        let spaced = raw.unicodeScalars.map { (s: Unicode.Scalar) -> Unicode.Scalar in
+            CharacterSet.whitespacesAndNewlines.contains(s) ? Unicode.Scalar(32) : s
+        }
         let kept = spaced.filter { allowed.contains($0) }
         let cleaned = String(String.UnicodeScalarView(kept)).split(separator: " ").joined(separator: " ")
         let cut = String(cleaned.prefix(maxDisplayName)).trimmingCharacters(in: .whitespaces)

@@ -130,7 +130,7 @@ struct RemoteInviteView: View {
                     Button("Cancel and send a new one") { Task { await sync.cancelRemoteInvite(id); tick += 1 } }
                         .buttonStyle(PrimaryButtonStyle())
                 } else if let hash = matched, let pair = sync.remoteCandidate(id, hash: hash) {
-                    Button(working ? "Adding…" : "Add \(pair.0.name) to the family") {
+                    Button(working ? "Adding…" : "Add \(Invite.displayName(pair.0.name) ?? displayName(rec)) to the family") {
                         working = true
                         Task {
                             _ = await sync.admitRemote(id, hash: hash)
