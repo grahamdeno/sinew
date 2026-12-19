@@ -57,6 +57,11 @@ struct QuickAddSheet: View {
     }
     private var filled: [QuickPerson] { entries.map(\.person).filter { !$0.isEmpty } }
 
+    /// Parents and grandparents are not saved as living until someone answers.
+    private var livingReady: Bool {
+        relation != .parent || entries.allSatisfy { $0.person.isEmpty || $0.livingAnswered }
+    }
+
     /// After a match was linked, its typed row goes; when nothing typed is left, the sheet closes.
     private func dropLinkedEntries() {
         guard let m = lastMatch else { return }
@@ -89,7 +94,11 @@ struct QuickAddSheet: View {
                         if relation == .partner || relation == .parent {
                             TextField("Last name at birth (if different)", text: $entry.birthName)
                         }
-                        Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
+                        if relation == .parent {
+                            LivingChoice(name: entry.givenName, answered: $entry.livingAnswered, isLiving: $entry.isLiving)
+                        } else {
+                            Toggle("Still living", isOn: $entry.isLiving).tint(Palette.mulberry)
+                        }
                         ForEach(matches(for: entry)) { match in
                             Button {
                                 let m = MatchLink(entryID: entry.id, personID: match.id)
@@ -165,8 +174,8 @@ struct QuickAddSheet: View {
             }
 
             if app.role == .contributor {
-                Section { TextField("Note for the keeper (optional)", text: $note) } footer: {
-                    Text("Your additions wait in the keeper's inbox until they approve them.")
+                Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
+                    Text("Your additions wait until \(app.approverPhrase) approves them.")
                 }
             }
         }
@@ -182,7 +191,7 @@ struct QuickAddSheet: View {
                 .presentationDetents([.medium, .large])
         }
         .bottomAction(app.role == .contributor ? "Suggest" : "Save",
-                      disabled: filled.isEmpty || saving || maxEntries == 0) { Task { await save() } }
+                      disabled: filled.isEmpty || saving || maxEntries == 0 || !livingReady) { Task { await save() } }
         .onAppear {
             if options == nil {
                 options = preset ?? builder.defaultOptions(for: relation, of: anchor)
@@ -337,6 +346,8 @@ struct QuickEntry: Identifiable, Equatable {
     var birthName = ""
     var birthYear = ""
     var isLiving = true
+    /// False until they tap Yes or No. Parents and grandparents require an answer.
+    var livingAnswered = false
 
     var person: QuickPerson {
         QuickPerson(givenName: givenName, familyName: familyName, birthName: birthName,
@@ -418,4 +429,33 @@ struct PlacementPicker: View {
 
 extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
+/// Yes or No, with neither chosen until they tap. Used for parents and grandparents.
+struct LivingChoice: View {
+    let name: String
+    @Binding var answered: Bool
+    @Binding var isLiving: Bool
+
+    private var question: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Are they still living?" : "Is \(trimmed) still living?"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(question).font(.headline).foregroundStyle(Palette.ink)
+            HStack(spacing: 8) {
+                ChoiceChip(text: "Yes", isOn: answered && isLiving) { answered = true; isLiving = true }
+                ChoiceChip(text: "No", isOn: answered && !isLiving) { answered = true; isLiving = false }
+            }
+            if !answered {
+                Text("Choose one before you save. This changes how they appear in the tree.")
+                    .font(.caption).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+    }
 }

@@ -79,6 +79,8 @@ keeper in the manifest before applying it. The newest `updatedAt` inside the pla
    call before the keeper taps Add.
 4. The keeper's phone writes a new manifest with the member, then seals each granted scope key to the member.
 
+The link may also carry `n`, the inviter's first name, so the relative's phone can say it. It is display only: not signed, not part of the join request, and never sent to the relay. Older apps ignore it. A missing or unusable name is shown as "the person who invited you".
+
 ## Suggesting and approving
 
 - A contributor never writes records. Each addition or edit becomes a suggestion: the proposed record plus a short

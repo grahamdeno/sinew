@@ -11,6 +11,8 @@ final class AppState: ObservableObject {
     let sync: SyncEngine
     @Published var vault: VaultKeys?
     @Published var pendingInvite: Invite?
+    /// Set when an invitation link arrives on an iPhone that already has a family record. Never applied silently.
+    @Published var inviteBlockedMessage: String?
     @Published var banner: String?
     /// A failed action, shown at the bottom in the error color with an icon (never Rosewood, never a family color).
     @Published var errorBanner: String?
@@ -146,7 +148,7 @@ final class AppState: ObservableObject {
             banner = people > 0 ? "\(people) \(people == 1 ? "person" : "people") saved." : "Saved."
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } else if role == .contributor {
-            banner = "Sent to the keeper for approval."
+            banner = "Waiting for \(approverPhrase) to approve."
         }
         return true
     }
@@ -171,7 +173,7 @@ final class AppState: ObservableObject {
             if case .person(let d) = payload { stored = store.person(d.id)?.otherNames }
             let payload = SuggestionMerge.stating(payload, storedOtherNames: stored)
             let failure = await sync.suggest(payload, note: note)
-            if let failure { errorBanner = failure } else if !quiet { banner = "Sent to the keeper for approval." }
+            if let failure { errorBanner = failure } else if !quiet { banner = "Waiting for \(approverPhrase) to approve." }
             return failure == nil
         case .viewer:
             return false
@@ -187,7 +189,7 @@ final class AppState: ObservableObject {
         case .condition: return "Health entry saved."
         case .story: return "Story saved."
         case .photo: return "Photo saved."
-        case .document: return "Document saved."
+        case .document: return "Paper saved."
         case .settings: return "Saved."
         case .line(let l): return "\(l.name) saved."
         case .member: return nil
@@ -227,11 +229,39 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// A phone that already has a family record ignores invitation links (change 40, Q4). Opening a link never
-    /// changes anything by itself: the relative still gives a name and taps Ask to join.
+    /// The person a relative is waiting on. Their name once this phone knows it, otherwise a plain phrase.
+    var approverPhrase: String {
+        if !isKeeper {
+            if let id = keeperPersonID, let name = store.person(id)?.givenName.trimmingCharacters(in: .whitespacesAndNewlines),
+               !name.isEmpty { return name }
+            if let member = store.members().first(where: { $0.role == .keeper }) {
+                let first = member.name.split(separator: " ").first.map(String.init) ?? ""
+                if !first.isEmpty { return first }
+            }
+            if let saved = UserDefaults.standard.string(forKey: SyncEngine.inviterNameKey),
+               let name = Invite.displayName(saved) { return name }
+            if let name = sync.joining?.invite?.hostName { return name }
+        }
+        return "the person who invited you"
+    }
+
+    /// "Margaret's" or "their" when the name isn't known yet.
+    var approverPossessive: String {
+        approverPhrase == "the person who invited you" ? "their" : "\(approverPhrase)'s"
+    }
+
+    /// Opening a link never changes anything by itself: the relative still gives a name and taps Ask to join.
+    /// An iPhone that already has a record does not join quietly. It explains that, and what to do instead.
     func handle(url: URL) {
-        guard !isSetUp else { return }
-        if let invite = Invite(url: url) { pendingInvite = invite }
+        guard let invite = Invite(url: url) else { return }
+        guard isSetUp else { pendingInvite = invite; return }
+        if isWaitingToJoin {
+            inviteBlockedMessage = "You're already waiting to join a family on this iPhone, so this invitation wasn't opened. If this is a different one, tap Cancel request, then open the link again."
+        } else if isKeeper && settings != nil {
+            inviteBlockedMessage = "You already started a separate family record on this iPhone, so this invitation wasn't opened. If you meant to join someone else's family instead, open Settings, tap Erase everything on this iPhone, and then open the invitation again."
+        } else {
+            inviteBlockedMessage = "This iPhone is already part of a family record, so this invitation wasn't opened."
+        }
     }
 
     /// Erases everything on this phone, including keys. Used by "Erase this phone's copy".

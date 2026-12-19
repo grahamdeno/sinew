@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import VisionKit
 
-/// Screen 6: the documents vault. Scans become PDFs, sealed on this iPhone.
+/// Screen 6: family papers. Scans become PDFs, kept locked on this iPhone.
 struct VaultView: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var lock: LockManager
@@ -19,8 +19,8 @@ struct VaultView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                ScreenTitle(text: "Vault")
-                Label("\(lock.lockEnabled ? "Locks with \(lock.biometryName) when you leave" : "Lock is off") · \(documents.count) documents",
+                ScreenTitle(text: "Papers")
+                Label("\(lock.lockEnabled ? "Locks with \(lock.biometryName) when you leave" : "Lock is off") · \(documents.count) papers",
                       systemImage: lock.lockEnabled ? "lock.fill" : "lock.slash")
                     .font(.subheadline).foregroundStyle(Palette.muted)
                 if app.canEdit {
@@ -28,7 +28,7 @@ struct VaultView: View {
                         HStack(spacing: 14) {
                             Image(systemName: "doc.viewfinder").font(.title).foregroundStyle(Palette.antiqueGold)
                             VStack(alignment: .leading) {
-                                Text("Scan a document").font(.headline).foregroundStyle(.white)
+                                Text("Scan a paper").font(.headline).foregroundStyle(.white)
                                 Text("Certificates, letters, deeds. Kept private on this iPhone.").font(.caption).foregroundStyle(.white.opacity(0.85))
                             }
                             Spacer()
@@ -55,7 +55,7 @@ struct VaultView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Image(systemName: c.symbol).foregroundStyle(Palette.mulberryInk)
                                 Text(c.label).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).multilineTextAlignment(.leading)
-                                Text("\(count) document\(count == 1 ? "" : "s")").font(.caption).foregroundStyle(Palette.muted)
+                                Text("\(count) \(count == 1 ? "paper" : "papers")").font(.caption).foregroundStyle(Palette.muted)
                             }
                             .cardStyle()
                         }
@@ -193,7 +193,7 @@ struct DocumentRow: View {
                 Image(systemName: document.category.symbol).font(.title3).foregroundStyle(Palette.mulberryInk)
                     .frame(width: 40, height: 40).background(Palette.plumTint, in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(document.title.isEmpty ? "\(document.category.label) document\(document.yearLabel.isEmpty ? "" : ", \(document.yearLabel)")" : document.title).font(.headline).foregroundStyle(Palette.ink)
+                    Text(document.title.isEmpty ? "\(document.category.label) paper\(document.yearLabel.isEmpty ? "" : ", \(document.yearLabel)")" : document.title).font(.headline).foregroundStyle(Palette.ink)
                     Text([document.category.label, document.yearLabel].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(Palette.muted)
                 }
@@ -213,7 +213,7 @@ struct DocumentRow: View {
                     Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Palette.muted)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel("More for \(document.title.isEmpty ? "this document" : document.title)")
+                .accessibilityLabel("More for \(document.title.isEmpty ? "this paper" : document.title)")
             }
         }
         .contextMenu { if app.canEdit { Button("Edit details", systemImage: "pencil") { editing = true } } }
@@ -300,14 +300,18 @@ struct DocumentEditor: View {
                 if app.isKeeper { Toggle("Only me", isOn: $draft.isPrivate) }
                 AudienceLabel(scope: app.store.policy.scope(for: .document(draft)), reason: app.store.policy.privateReason(for: draft.personIDs))
             } footer: {
-                if draft.category == .medical { Text("Medical documents always stay with you in this version.") }
+                if draft.category == .medical { Text("Medical papers always stay with you in this version.") }
             }
-            if app.role == .contributor { Section { TextField("Note for the keeper (optional)", text: $note) } }
-            if !isNew && app.canEdit { Section { Button("Delete document", role: .destructive) { confirmDelete = true } } }
+            if app.role == .contributor {
+                Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
+                    Text("This waits until \(app.approverPhrase) approves it.")
+                }
+            }
+            if !isNew && app.canEdit { Section { Button("Delete paper", role: .destructive) { confirmDelete = true } } }
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
-        .navigationTitle(isNew ? "New document" : "Edit document")
+        .navigationTitle(isNew ? "New paper" : "Edit paper")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -322,7 +326,7 @@ struct DocumentEditor: View {
             if isNew, !categoryTouched, let guess = Self.category(for: title) { draft.category = guess }
         }
         .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
-        .confirmationDialog("Delete this document?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .confirmationDialog("Delete this paper?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { if await app.commit(.deletion(type: .document, recordID: draft.id.uuidString), note: note) { dismiss() } }
             }

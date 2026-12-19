@@ -65,15 +65,23 @@ struct InboxView: View {
                         SuggestionCard(item: item, onDecline: { decline(item) }, onApproved: { batchApproved += 1 })
                     }
                 } else {
-                    Text("What you've suggested to the keeper.").font(.subheadline).foregroundStyle(Palette.muted)
-                    if sent.isEmpty { EmptyStateView(symbol: "paperplane", title: "Nothing sent yet", message: "Add a story, photo or detail and it comes here until the keeper approves it.") }
+                    Text("What you've suggested. \(app.approverPhrase == "the person who invited you" ? "The person who invited you" : app.approverPhrase) approves each one before it joins the record.")
+                        .font(.subheadline).foregroundStyle(Palette.muted)
+                    if sent.isEmpty { EmptyStateView(symbol: "paperplane", title: "Nothing sent yet", message: "Add a story, photo or detail and it shows here, and on that person's page, until it's approved.") }
                     ForEach(sent) { item in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack { Tag(text: item.payload?.kindLabel ?? "Item", kind: .plum); Spacer(); Text(item.createdAt, style: .relative).font(.caption).foregroundStyle(Palette.muted) }
                             Text(item.payload?.summary ?? "").font(.headline).foregroundStyle(Palette.ink)
-                            Text("Sent to the keeper").font(.caption).foregroundStyle(Palette.muted)
+                            Text(PendingSuggestionCard.status(item, phrase: app.approverPhrase))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(item.status == .approved ? Palette.sageInk : Palette.goldInk)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .cardStyle()
+                    }
+                    if !sent.isEmpty {
+                        Text("Approved means it is in the family record on this iPhone. Waiting means it isn't yet. If they don't add it, this iPhone isn't told, so it stays on Waiting.")
+                            .font(.footnote).foregroundStyle(Palette.muted)
                     }
                 }
                 if let e = sync.lastError { Text(e).font(.footnote).foregroundStyle(Palette.error) }
@@ -82,6 +90,7 @@ struct InboxView: View {
         }
         .screenBackground()
         .refreshable { await app.refreshSharing() }
+        .task { if !app.isKeeper { sync.reconcileOutgoingSuggestions() } }
         .sensoryFeedback(.success, trigger: batchApproved)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let item = pendingDecline {

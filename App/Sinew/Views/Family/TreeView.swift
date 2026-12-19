@@ -5,7 +5,6 @@ import SwiftUI
 /// searchable list ("Everyone"), filterable by family line.
 struct TreeView: View {
     @EnvironmentObject private var app: AppState
-    @EnvironmentObject private var sync: SyncEngine
     @Query private var people: [Person]
     @Query private var relationships: [Relationship]
     @Query(sort: \PhotoItem.createdAt) private var photos: [PhotoItem]
@@ -108,21 +107,16 @@ struct TreeView: View {
                 }
             }
         }
-        .navigationDestination(for: UUID.self) { PersonView(personID: $0) }
+        .navigationDestination(for: UUID.self) { id in
+            PersonView(personID: id, onCenter: { focusID = id })
+        }
         .navigationDestination(item: $openID) { id in
             // The page grows out of the tapped box, and shrinks back into it on Back.
-            PersonView(personID: id).navigationTransition(.zoom(sourceID: id, in: zoom))
+            PersonView(personID: id, onCenter: { focusID = id; openID = nil })
+                .navigationTransition(.zoom(sourceID: id, in: zoom))
         }
         .sheet(isPresented: $inviting) {
-            // Invite means invite: once sharing is set up and the recovery code is saved, go straight to the invitation.
-            if SyncEngine.isAvailable, app.link != nil, app.recoveryCodeSaved, !sync.needsReclaim() {
-                NavigationStack { InviteView() }
-            } else {
-                NavigationStack {
-                    MembersView()
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inviting = false } } }
-                }
-            }
+            NavigationStack { InviteSetupView() }
         }
         .sheet(isPresented: $showEveryone, onDismiss: { searchFirst = false }) {
             NavigationStack {
@@ -229,7 +223,7 @@ struct EveryoneList: View {
                     Text("\(people.count) people · \(stories.count) stories · \(photos.count) photos")
                         .font(.subheadline).foregroundStyle(Palette.muted)
                     Spacer()
-                    Tag(text: "Encrypted", kind: .plum)
+                    Tag(text: "Private", kind: .plum)
                 }
                 Picker("Family line", selection: $line) {
                     Text("Everyone").tag(Side?.none)
@@ -237,6 +231,10 @@ struct EveryoneList: View {
                 }
                 .pickerStyle(.menu)
                 .tint(Palette.mulberryInk)
+                if let line {
+                    Text("Showing \(app.lineName(line)). Choose Everyone above to see the whole family. People on other sides are hidden.")
+                        .font(.subheadline).foregroundStyle(Palette.ink)
+                }
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel(text: label(row.id))

@@ -381,6 +381,9 @@ struct Invite: Equatable {
     var role: Role
     var scopes: [Scope]
     var remote = false
+    /// The inviter's first name, for the relative's screen only. Not signed, not sent to the relay, and ignored by
+    /// older apps. A missing or unusable name is shown as "the person who invited you".
+    var hostName: String?
 
     var inviteID: String { Data(secret.sha256.prefix(16)).hex }
 
@@ -388,23 +391,36 @@ struct Invite: Equatable {
         var c = URLComponents()
         c.scheme = "sinew"
         c.host = "join"
-        c.queryItems = [
+        var items = [
             URLQueryItem(name: "f", value: familyID),
             URLQueryItem(name: "p", value: pin),
             URLQueryItem(name: "s", value: secret.base64URL),
             URLQueryItem(name: "r", value: role.rawValue),
             URLQueryItem(name: "c", value: scopes.map(\.rawValue).joined(separator: ",")),
-        ] + (remote ? [URLQueryItem(name: "m", value: "1")] : [])
+        ]
+        if remote { items.append(URLQueryItem(name: "m", value: "1")) }
+        if let hostName = Self.displayName(hostName ?? "") { items.append(URLQueryItem(name: "n", value: hostName)) }
+        c.queryItems = items
         return c.url!
     }
 
-    init(familyID: String, pin: String, secret: Data, role: Role, scopes: [Scope], remote: Bool = false) {
+    init(familyID: String, pin: String, secret: Data, role: Role, scopes: [Scope], remote: Bool = false, hostName: String? = nil) {
         self.familyID = familyID
         self.pin = pin
         self.secret = secret
         self.role = role
         self.scopes = scopes
         self.remote = remote
+        self.hostName = hostName.flatMap(Self.displayName)
+    }
+
+    /// A first name safe to show. Control characters are removed, and anything past 40 characters is cut.
+    static func displayName(_ raw: String) -> String? {
+        let spaced = raw.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+        let scalars = spaced.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let cleaned = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        return String(cleaned.prefix(40))
     }
 
     /// Finds an invitation link inside pasted text, such as a whole Messages message (proposal 1.3, Q4).
@@ -428,7 +444,8 @@ struct Invite: Equatable {
         let parts = (value("c") ?? "").split(separator: ",").map(String.init)
         let scopes = parts.compactMap { Scope(rawValue: $0) }
         guard scopes.count == parts.count, scopes.contains(.core), !scopes.contains(.private) else { return nil }
-        self.init(familyID: f, pin: p, secret: s, role: role, scopes: scopes, remote: value("m") == "1")
+        self.init(familyID: f, pin: p, secret: s, role: role, scopes: scopes, remote: value("m") == "1",
+                  hostName: value("n"))
     }
 }
 

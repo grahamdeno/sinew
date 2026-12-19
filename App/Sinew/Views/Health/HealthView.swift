@@ -222,7 +222,7 @@ struct ConditionEditor: View {
                     Picker("Who can see", selection: $draft.sharing) { ForEach(HealthSharing.allCases) { Text($0.label).tag($0) } }
                     AudienceLabel(scope: app.store.policy.scope(for: .condition(draft)))
                 } footer: {
-                    Text("Health for your immediate family and anyone under 18 stays with you unless you choose Share with family.")
+                    Text(draft.sharing.detail)
                 }
             }
             if needsConsent {
@@ -233,7 +233,11 @@ struct ConditionEditor: View {
                         .font(.subheadline).foregroundStyle(Palette.ink)
                 }
             }
-            if app.role == .contributor { Section { TextField("Note for the keeper (optional)", text: $note) } }
+            if app.role == .contributor {
+                Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
+                    Text("This waits until \(app.approverPhrase) approves it.")
+                }
+            }
             if original != nil && app.canEdit { Section { Button("Delete entry", role: .destructive) { confirmDelete = true } } }
         }
         .scrollContentBackground(.hidden)

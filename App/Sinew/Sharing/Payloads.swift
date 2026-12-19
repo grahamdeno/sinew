@@ -218,7 +218,7 @@ enum RecordPayload: Codable, Equatable {
         case .condition: return "Health"
         case .story: return "Story"
         case .photo: return "Photo"
-        case .document: return "Document"
+        case .document: return "Paper"
         case .member: return "Member"
         case .settings: return "Family"
         case .line: return "Family line"
@@ -270,5 +270,53 @@ enum RecordPayload: Codable, Equatable {
         case .line(let d): try c.encode(d, forKey: .data)
         case .deletion: try c.encode(true, forKey: .deleted)
         }
+    }
+
+    /// Whether this record is the suggestion the relative sent, ignoring fields only the person who shares can set
+    /// (who sees it, and the name credited as the source). Used so a relative's phone can tell an approval from a
+    /// suggestion that is still waiting. It does not talk to the relay.
+    func reflects(_ suggested: RecordPayload) -> Bool {
+        switch (self, suggested) {
+        case (.person(let current), .person(let want)):
+            return current.id == want.id && current.givenName == want.givenName && current.familyName == want.familyName
+                && current.birthName == want.birthName && current.birthYear == want.birthYear && current.deathYear == want.deathYear
+                && current.datesApproximate == want.datesApproximate && current.isLiving == want.isLiving
+                && current.birthPlace == want.birthPlace && current.notes == want.notes && current.sexAtBirth == want.sexAtBirth
+                && Self.otherNamesMatch(current, want)
+        case (.relationship(let current), .relationship(let want)):
+            return current == want
+        case (.condition(let current), .condition(let want)):
+            return current.id == want.id && current.personID == want.personID && current.name == want.name
+                && current.category == want.category && current.ageAtOnset == want.ageAtOnset && current.outcome == want.outcome
+                && current.isCauseOfDeath == want.isCauseOfDeath && current.confidence == want.confidence
+        case (.story(let current), .story(let want)):
+            return current.id == want.id && current.title == want.title && current.body == want.body && current.kind == want.kind
+                && current.audioID == want.audioID && current.durationSeconds == want.durationSeconds
+                && current.personIDs == want.personIDs && current.periodLabel == want.periodLabel
+        case (.photo(let current), .photo(let want)):
+            return current.id == want.id && current.attachmentID == want.attachmentID && current.caption == want.caption
+                && current.whenLabel == want.whenLabel && current.whenApproximate == want.whenApproximate
+                && current.place == want.place && current.personIDs == want.personIDs
+        case (.document(let current), .document(let want)):
+            return current.id == want.id && current.attachmentID == want.attachmentID && current.title == want.title
+                && current.category == want.category && current.yearLabel == want.yearLabel
+                && current.personIDs == want.personIDs && current.pageCount == want.pageCount
+        case (.line(let current), .line(let want)):
+            return current == want
+        case (.settings(let current), .settings(let want)):
+            return current.familyName == want.familyName
+        case (.member(let current), .member(let want)):
+            return current == want
+        default:
+            return false
+        }
+    }
+
+    /// A suggestion that doesn't state other last names must not look different from a record that has them.
+    private static func otherNamesMatch(_ current: PersonData, _ want: PersonData) -> Bool {
+        if want.otherNames == nil || current.otherNames == nil { return true }
+        let birth = PersonNames.birthSurname(want)
+        return PersonNames.clamp(current.otherNames ?? [], current: current.familyName, birth: birth)
+            == PersonNames.clamp(want.otherNames ?? [], current: want.familyName, birth: birth)
     }
 }

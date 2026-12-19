@@ -114,7 +114,11 @@ struct FamilyInterviewView: View {
                         if relation(for: step) == .partner || relation(for: step) == .parent {
                             TextField("Last name at birth (if different)", text: $entry.birthName)
                         }
-                        Toggle("Living", isOn: $entry.isLiving).tint(Palette.mulberry)
+                        if relation(for: step) == .parent {
+                            LivingChoice(name: entry.givenName, answered: $entry.livingAnswered, isLiving: $entry.isLiving)
+                        } else {
+                            Toggle("Still living", isOn: $entry.isLiving).tint(Palette.mulberry)
+                        }
                     }
                     .padding(.vertical, 4)
                 }
@@ -135,7 +139,7 @@ struct FamilyInterviewView: View {
                     Task { await saveAndContinue(step, anchor: anchor) }
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(saving)
+                .disabled(saving || !livingReady(step))
                 .listRowBackground(Color.clear)
                 if addedCount > 0 && stepIndex + 1 < steps.count && !entries.contains(where: { !$0.person.isEmpty }) {
                     // Stop with what is already in; the rest can be done later from Settings.
@@ -268,13 +272,23 @@ struct FamilyInterviewView: View {
         return PersonNames.suggestedSurname(for: relation(for: step), anchor: a)
     }
 
+    private func livingReady(_ step: Step) -> Bool {
+        relation(for: step) != .parent || entries.allSatisfy { $0.person.isEmpty || $0.livingAnswered }
+    }
+
+    private func blankEntry(_ step: Step) -> QuickEntry {
+        var entry = QuickEntry()
+        entry.livingAnswered = relation(for: step) != .parent
+        return entry
+    }
+
     private func resetEntries() {
         guard let step = current else { return }
-        var first = QuickEntry()
+        var first = blankEntry(step)
         first.familyName = suggestedFamilyName(step)
         entries = [first]
         if relation(for: step) == .parent && capacity(for: step) == 2 {
-            entries.append(QuickEntry())
+            entries.append(blankEntry(step))
         }
         if step == .rootParents {
             parentSides = builder.interviewParentPlacements().map(\.side)
@@ -287,7 +301,7 @@ struct FamilyInterviewView: View {
     }
 
     private func addRow(_ step: Step) {
-        var e = QuickEntry()
+        var e = blankEntry(step)
         if relation(for: step) != .parent { e.familyName = suggestedFamilyName(step) }
         entries.append(e)
         focused = e.id

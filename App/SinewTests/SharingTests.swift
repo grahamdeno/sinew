@@ -197,6 +197,26 @@ final class SharingTests: XCTestCase {
         let privateInvite = Invite(familyID: invite.familyID, pin: invite.pin, secret: invite.secret, role: .viewer,
                                    scopes: [.core, .private])
         XCTAssertNil(Invite(url: privateInvite.url))
+        var named = invite
+        named.hostName = "Margaret"
+        XCTAssertEqual(Invite(url: named.url), named)
+        XCTAssertEqual(Invite(pasted: "Open Sinew and tap 'I have an invitation'.\n\(named.url.absoluteString)")?.hostName, "Margaret" as String?)
+        var noisy = invite
+        noisy.hostName = "Ann\nSmith!!!"
+        XCTAssertEqual(Invite(url: noisy.url)?.hostName, "Ann Smith!!!" as String?)
+    }
+
+    func testSuggestionReflectionIgnoresWhoCanSeeIt() {
+        var suggested = PersonData(givenName: "Linda", familyName: "Harper", isLiving: false)
+        suggested.otherNames = nil
+        var stored = suggested
+        stored.side = .sideA
+        stored.isPrivate = true
+        stored.sourceName = "Carol"
+        stored.otherNames = ["Jones"]
+        XCTAssertTrue(RecordPayload.person(stored).reflects(.person(suggested)))
+        stored.givenName = "Lynn"
+        XCTAssertFalse(RecordPayload.person(stored).reflects(.person(suggested)))
     }
 
     func testJoinRequestMAC() throws {

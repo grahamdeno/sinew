@@ -8,7 +8,7 @@ struct StoryEditor: View {
     @StateObject private var recorder = AudioRecorder()
     @State private var draft: StoryData
     @State private var mode: StoryKind
-    @State private var promptIndex = Int.random(in: 0..<StoryPrompts.all.count)
+    @State private var promptIndex: Int
     @State private var note = ""
     @State private var confirmDelete = false
     @State private var confirmRerecord = false
@@ -19,6 +19,8 @@ struct StoryEditor: View {
     init(about people: [UUID]) {
         _draft = State(initialValue: StoryData(personIDs: people))
         _mode = State(initialValue: .voice)
+        let day = Calendar.current.ordinality(of: .day, in: .era, for: .now) ?? 0
+        _promptIndex = State(initialValue: day % max(StoryPrompts.all.count, 1))
         isNew = true
         originalAudio = nil
     }
@@ -26,6 +28,7 @@ struct StoryEditor: View {
     init(original: StoryData) {
         _draft = State(initialValue: original)
         _mode = State(initialValue: original.kind)
+        _promptIndex = State(initialValue: 0)
         isNew = false
         originalAudio = original.audioID
     }
@@ -45,8 +48,8 @@ struct StoryEditor: View {
                         Text(StoryPrompts.all[promptIndex].0).font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.plumNoir)
                         Text(StoryPrompts.all[promptIndex].1).font(.subheadline).foregroundStyle(Palette.muted)
                     }
-                    Button("Another prompt", systemImage: "shuffle") { promptIndex = (promptIndex + 1) % StoryPrompts.all.count }
-                } header: { Text("Today's prompt") }
+                    Button("A different idea", systemImage: "shuffle") { promptIndex = (promptIndex + 1) % StoryPrompts.all.count }
+                } header: { Text("Story idea") }
             }
             if mode == .voice {
                 // The recording comes first; the record button itself sits at the bottom, under the thumb.
@@ -62,7 +65,7 @@ struct StoryEditor: View {
                             .accessibilityLabel(recorder.isRecording ? "Recording, \(Int(recorder.elapsed)) seconds" : "Not recording yet")
                         if recorder.isRecording { ProgressView(value: Double(recorder.level)).tint(Palette.antiqueGold) }
                     }
-                } footer: { Text("Recorded and sealed on this iPhone.") }
+                } footer: { Text("Recorded on this iPhone and kept locked here.") }
                 if recorder.permissionDenied {
                     Text("Sinew needs microphone access to record. You can turn it on in Settings.").foregroundStyle(Palette.error)
                 }
@@ -87,7 +90,9 @@ struct StoryEditor: View {
                 AudienceLabel(scope: app.store.policy.scope(for: .story(draft)), reason: app.store.policy.privateReason(for: draft.personIDs))
             }
             if app.role == .contributor {
-                Section { TextField("Note for the keeper (optional)", text: $note) }
+                Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
+                    Text("This waits until \(app.approverPhrase) approves it.")
+                }
             }
             if !isNew && app.canEdit {
                 Section { Button("Delete story", role: .destructive) { confirmDelete = true } }

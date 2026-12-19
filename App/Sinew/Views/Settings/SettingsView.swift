@@ -36,7 +36,13 @@ struct SettingsView: View {
                     TextField("Family name", text: $familyName)
                         .submitLabel(.done)
                         .onSubmit { saveFamilyName() }
-                    NavigationLink("Family lines (\(app.lines.count))") { FamilyLinesView() }
+                    NavigationLink { FamilyLinesView() } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Family lines (\(app.lines.count))")
+                            Text("Which side of the family can see which people")
+                                .font(.caption).foregroundStyle(Palette.muted)
+                        }
+                    }
                     // Moved here from the tree's + menu: the tree's dashed boxes are the everyday way to add.
                     NavigationLink("Build my tree with questions") { FamilyInterviewView(pushed: true) }
                 }
@@ -182,7 +188,7 @@ struct PassDownView: View {
 
                 SectionLabel(text: "Recovery kit")
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Keys pass to your heirs through your printed recovery code and an encrypted backup. We can never open them.")
+                    Text("Your family keeps this record with the printed recovery code and a backup file. Keep both somewhere safe. Sinew cannot look them up for you.")
                         .font(.subheadline).foregroundStyle(Palette.ink)
                     Button(showCode ? "Hide recovery code" : "Show recovery code") { showCode.toggle() }.buttonStyle(SecondaryButtonStyle())
                     if showCode, let code = app.vault?.recoveryCode {

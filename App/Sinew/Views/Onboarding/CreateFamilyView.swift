@@ -50,6 +50,8 @@ extension VaultKeys: Hashable, Identifiable {
 /// Shows the recovery code once. It is the only way to open a backup on a new phone.
 struct RecoveryCodeView: View {
     let code: String
+    /// Set during the invitation steps, for example "Step 2 of 3".
+    var stepLabel: String? = nil
     let onDone: () -> Void
 
     @State private var kitURL: URL?
@@ -58,8 +60,12 @@ struct RecoveryCodeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Your recovery code").font(Typeface.serif(30, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
-                Text("Print it, save it to Files, or write it down, and keep it somewhere safe, like with your will. It opens your encrypted backup on a new iPhone and lets your heirs take over. Nobody, including us, can recover it for you.")
+                if let stepLabel {
+                    Text(stepLabel).font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
+                }
+                Text(stepLabel == nil ? "Your recovery code" : "Save your recovery code")
+                    .font(Typeface.serif(30, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                Text("Write it down, or print or save a copy, and keep it with your important papers. It is how you open this family record on a new iPhone, and how your family can keep the record if you can't. Sinew cannot look the code up for you, so the copy you keep is the one that matters.")
                     .foregroundStyle(Palette.ink)
                 Text(code)
                     .font(.system(.title3, design: .monospaced).weight(.semibold))
@@ -132,7 +138,7 @@ enum RecoveryKit {
                 return y + ceil(h) + 14
             }
             var y = draw("Sinew recovery sheet", .systemFont(ofSize: 26, weight: .semibold), y: 60)
-            y = draw("Keep this somewhere safe, like with your will. It opens your family record's backup on a new iPhone, and anyone holding it can open that backup. Don't send it by message or email.", .systemFont(ofSize: 13), y: y)
+            y = draw("Keep this with your important papers. It opens your family record's backup on a new iPhone, and anyone holding it can open that backup. Don't send it by message or email.", .systemFont(ofSize: 13), y: y)
             if let qr = QRCodeView.make(qrText(code: code), correction: "Q") {
                 qr.draw(in: CGRect(x: (page.width - 220) / 2, y: y + 6, width: 220, height: 220))
                 y += 236

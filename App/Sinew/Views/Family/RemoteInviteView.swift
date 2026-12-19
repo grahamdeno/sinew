@@ -83,16 +83,22 @@ struct RemoteInviteView: View {
                 Text(grantText(pair.1)).foregroundStyle(Palette.muted)
             }
         } else if !rec.ready.isEmpty {
+            let asker = askers(rec).formatted(.list(type: .and))
+            let who = asker.isEmpty ? name : asker
             Section {
-                Text("Call \(name) and ask for the six-digit code on \(name == "your relative" ? "their" : name + "'s") screen.")
-                TextField("Six-digit code", text: $typed)
+                Text(who)
+                    .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Call \(who) and ask for the 6 numbers on their screen. Type them here, next to \(who)'s name, so you know it's really them.")
+                    .foregroundStyle(Palette.ink)
+                TextField("6 numbers from \(who)", text: $typed)
                     .keyboardType(.numberPad)
                     .font(.system(.title2, design: .monospaced))
                     .focused($codeFocused)
-                    .accessibilityLabel("Six-digit code from \(name)")
+                    .accessibilityLabel("6 numbers from \(who)")
                     .onSubmit { check() }
                 if let wrongMessage { Text(wrongMessage).foregroundStyle(Palette.error) }
-            } header: { Text("\(askers(rec).formatted(.list(type: .and))) wants to join") } footer: {
+            } header: { Text("Who is joining") } footer: {
                 Text("Only add someone whose voice you recognise on the call.")
             }
             .onAppear { codeFocused = true }

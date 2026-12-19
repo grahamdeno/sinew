@@ -51,7 +51,8 @@ private extension View {
 /// The family tree, drawn: portraits in boxes joined by lines, centred on one person. Grandparents and parents sit
 /// above, brothers and sisters to the left, partners to the right, children below grouped by their other parent.
 /// Every missing relative is an empty dashed box: tap it, type a name, and the person is added already linked.
-/// Tap anyone to centre the tree on them. Pinch to zoom (zoom steps are accessibility actions); drag to move around.
+/// Tap anyone to open their page. Centre the tree from their page, or press and hold their box.
+/// Pinch to zoom (zoom steps are accessibility actions); drag to move around.
 struct FamilyCanvas: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -200,13 +201,16 @@ struct FamilyCanvas: View {
         let w = compact ? narrow : wide
         switch n.kind {
         case .person(let p, let note):
-            PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id]) { tapped(p.id) }
+            PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id],
+                      hint: "Opens their page") { onOpen(p.id) }
                 .zoomSource(p.id, in: zoomNamespace)
                 .opacity(faded(p) ? 0.35 : 1)
                 .accessibilityValue(faded(p) ? "Outside the chosen family line" : "")
                 .modifier(SpringIn(active: fresh.contains(p.id) && !reduceMotion))
-                .contextMenu { Button("Open \(p.givenName)'s page", systemImage: "person.text.rectangle") { onOpen(p.id) } }
-                .accessibilityAction(named: "Open their page") { onOpen(p.id) }
+                .contextMenu {
+                    Button("Centre the tree on \(p.givenName)", systemImage: "scope") { centerOn(p.id) }
+                }
+                .accessibilityAction(named: "Centre the tree on them") { centerOn(p.id) }
                 .treeNode(n.key)
         case .unnamed(let p):
             EmptyBox(title: "Add parent's name", detail: "", compact: compact, width: w) { onName(p) }
@@ -221,6 +225,19 @@ struct FamilyCanvas: View {
 
     private var topBar: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let lineFilter {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { self.lineFilter = nil }
+                } label: {
+                    Text("Showing \(app.lineName(lineFilter)) — Show everyone")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 12).frame(minHeight: 44)
+                        .background(Palette.goldTint, in: Capsule())
+                        .overlay(Capsule().stroke(Palette.goldInk, lineWidth: 1.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Showing \(app.lineName(lineFilter)). Show everyone")
+            }
             if !isRootFocus {
                 Button { focusID = rootID } label: {
                     Label(app.isKeeper ? "Back to you" : "Back to the start", systemImage: "arrow.uturn.backward")
@@ -232,7 +249,7 @@ struct FamilyCanvas: View {
                 .buttonStyle(.plain)
             } else if app.canEdit && people.count < 4 {
                 // A first-week hint only; once the tree has a few people it gets out of the way.
-                Text("Tap a dashed box to add family. Tap anyone to move to them, tap again to open.")
+                Text("Tap a dashed box to add someone. Tap a person to open their page.")
                     .font(.caption).foregroundStyle(Palette.ink)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Palette.card.opacity(0.95), in: Capsule())
@@ -297,7 +314,7 @@ struct FamilyCanvas: View {
         .accessibilityLabel(label)
     }
 
-    private func tapped(_ id: UUID) {
+    private func centerOn(_ id: UUID) {
         if reduceMotion { focusID = id } else { withAnimation(.easeInOut(duration: 0.3)) { focusID = id } }
     }
 
@@ -553,7 +570,7 @@ struct PersonBox: View {
     var note: String? = nil
     /// The attachment of the person's first photo, shown as their portrait.
     var portrait: UUID? = nil
-    var hint = "Shows the tree around them"
+    var hint = "Opens their page"
     var action: (() -> Void)?
 
     var body: some View {

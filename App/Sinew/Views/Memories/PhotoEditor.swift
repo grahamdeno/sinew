@@ -39,7 +39,11 @@ struct PhotoEditor: View {
                     if app.isKeeper { Toggle("Only me", isOn: $queue[index].isPrivate) }
                     AudienceLabel(scope: app.store.policy.scope(for: .photo(queue[index])), reason: app.store.policy.privateReason(for: queue[index].personIDs))
                 }
-                if app.role == .contributor { Section { TextField("Note for the keeper (optional)", text: $note) } }
+                if app.role == .contributor {
+                    Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
+                        Text("This waits until \(app.approverPhrase) approves it.")
+                    }
+                }
                 if !isNew && app.canEdit { Section { Button("Delete photo", role: .destructive) { confirmDelete = true } } }
             }
         }

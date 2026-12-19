@@ -5,6 +5,7 @@ import SwiftUI
 /// Stories and photos for the whole family.
 struct MemoriesView: View {
     @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var sync: SyncEngine
     @Query(sort: \Story.createdAt, order: .reverse) private var stories: [Story]
     @Query(sort: \PhotoItem.createdAt, order: .reverse) private var photos: [PhotoItem]
     @State private var part: Part = .stories
@@ -13,6 +14,7 @@ struct MemoriesView: View {
     @State private var importedPhotos: [PhotoData] = []
     @State private var editingPhoto: PhotoItem?
     @StateObject private var player = AudioPlayer()
+    @Query(sort: \SuggestionItem.createdAt, order: .reverse) private var suggestions: [SuggestionItem]
 
     enum Part: String { case stories, photos }
 
@@ -27,13 +29,15 @@ struct MemoriesView: View {
                 .pickerStyle(.segmented)
                 .sensoryFeedback(.selection, trigger: part)
                 if part == .stories {
-                    if stories.isEmpty {
+                    ForEach(waiting(.stories)) { PendingSuggestionCard(item: $0, phrase: app.approverPhrase) }
+                    if stories.isEmpty && waiting(.stories).isEmpty {
                         EmptyStateView(symbol: "mic", title: "Every family has stories", message: "Tap Record a story below. A grandparent telling one is a fine place to start.")
                     }
                     ForEach(stories) { StoryRow(story: $0, player: player) }
                 } else {
-                    if photos.isEmpty {
-                        EmptyStateView(symbol: "photo.stack", title: "Your photo archive", message: "Tap Add photos below for scanned prints and old photos. Each is sealed on this iPhone.")
+                    ForEach(waiting(.photos)) { PendingSuggestionCard(item: $0, phrase: app.approverPhrase) }
+                    if photos.isEmpty && waiting(.photos).isEmpty {
+                        EmptyStateView(symbol: "photo.stack", title: "Your photo archive", message: "Tap Add photos below for scanned prints and old photos. Each stays locked on this iPhone.")
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
                         ForEach(photos) { p in
@@ -49,6 +53,7 @@ struct MemoriesView: View {
             .padding(20)
         }
         .screenBackground()
+        .task { if !app.isKeeper { sync.reconcileOutgoingSuggestions() } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // Both ways to add, always in the same place, whichever list is showing.
             if app.canEdit {
@@ -82,6 +87,19 @@ struct MemoriesView: View {
             }
         }
         .onDisappear { player.stop() }
+    }
+
+    private func waiting(_ place: SuggestionPeople.Place) -> [SuggestionItem] {
+        guard app.role == .contributor else { return [] }
+        return suggestions.filter { item in
+            guard !item.isIncoming, item.status != .approved, item.status != .declined,
+                  let payload = item.payload, SuggestionPeople.place(payload) == place else { return false }
+            switch payload {
+            case .story(let d): return !stories.contains { $0.id == d.id }
+            case .photo(let d): return !photos.contains { $0.id == d.id }
+            default: return false
+            }
+        }
     }
 
     /// `fixed` keeps the label on one line, so the side-by-side layout is chosen only when both fit unwrapped.

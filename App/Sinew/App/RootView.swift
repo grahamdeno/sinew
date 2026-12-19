@@ -38,6 +38,12 @@ struct RootView: View {
             }
         }
         .onAppear { BannerWindow.install(app: app); LockWindow.install(app: app) }
+        .alert("This invitation wasn't opened", isPresented: Binding(get: { app.inviteBlockedMessage != nil },
+                                                                     set: { if !$0 { app.inviteBlockedMessage = nil } })) {
+            Button("OK", role: .cancel) { app.inviteBlockedMessage = nil }
+        } message: {
+            Text(app.inviteBlockedMessage ?? "")
+        }
         .sheet(item: Binding(get: { app.isSetUp ? nil : app.pendingInvite.map(InviteBox.init) },
                              set: { if $0 == nil { app.pendingInvite = nil } })) { box in
             NavigationStack { JoinFamilyView(prefilled: box.invite) }
@@ -74,7 +80,7 @@ struct MainTabs: View {
             NavigationStack { MemoriesView().accountButton() }
                 .tabItem { Label("Memories", systemImage: "book.closed") }
             NavigationStack { VaultView().accountButton() }
-                .tabItem { Label("Vault", systemImage: "lock.doc") }
+                .tabItem { Label("Papers", systemImage: "doc.text") }
             NavigationStack { HealthView().accountButton() }
                 .tabItem { Label("Health", systemImage: "heart.text.square") }
             NavigationStack { InboxView().accountButton() }

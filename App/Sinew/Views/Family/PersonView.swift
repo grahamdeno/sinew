@@ -6,6 +6,8 @@ import SwiftUI
 struct PersonView: View {
     @EnvironmentObject private var app: AppState
     let personID: UUID
+    /// Puts this person in the middle of the tree and leaves their page. Nil when there is no tree behind this page.
+    var onCenter: (() -> Void)? = nil
     @Query private var people: [Person]
     @Query private var relationships: [Relationship]
     @Query(sort: \Story.createdAt, order: .reverse) private var stories: [Story]
@@ -24,6 +26,7 @@ struct PersonView: View {
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var importedPhotos: [PhotoData] = []
     @State private var openPhoto: PhotoItem?
+    @Query(sort: \SuggestionItem.createdAt, order: .reverse) private var suggestions: [SuggestionItem]
 
     enum Part: String, CaseIterable { case stories = "Stories", photos = "Photos", documents = "Papers", health = "Health" }
 
@@ -38,10 +41,17 @@ struct PersonView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header(person)
+                    if let onCenter {
+                        Button("Centre the tree on \(person.givenName)", systemImage: "scope") { onCenter() }
+                            .buttonStyle(SecondaryButtonStyle())
+                    }
                     if canInvite(person) {
                         // Invite starts from the person: their name and family line are already chosen.
                         Button("Invite \(person.givenName) to the family", systemImage: "person.badge.plus") { inviting = true }
                             .buttonStyle(SecondaryButtonStyle())
+                    }
+                    if !pending(in: .about).isEmpty {
+                        ForEach(pending(in: .about)) { PendingSuggestionCard(item: $0, phrase: app.approverPhrase) }
                     }
                     if app.canEdit {
                         AddRelativesBar { addingRelative = $0 }
@@ -71,17 +81,9 @@ struct PersonView: View {
             }
             .sheet(isPresented: $editing) { NavigationStack { PersonEditor(original: person.data) } }
             .sheet(isPresented: $inviting) {
-                // Same rule as the tree's Invite: straight to the code once sharing is set up and the recovery code is saved;
-                // otherwise Family sharing walks through those steps first.
-                if SyncEngine.isAvailable, app.link != nil, app.recoveryCodeSaved, !sync.needsReclaim() {
-                    NavigationStack { InviteView(personID: personID) }
-                } else {
-                    NavigationStack {
-                        MembersView()
-                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inviting = false } } }
-                    }
-                }
+                NavigationStack { InviteSetupView(personID: personID) }
             }
+            .task { sync.reconcileOutgoingSuggestions() }
             .sheet(item: $addingRelative) { r in NavigationStack { QuickAddSheet(anchor: person.data, relation: r) } }
             .sheet(isPresented: $addingStory) { NavigationStack { StoryEditor(about: [personID]) } }
             .sheet(isPresented: $addingCondition) { NavigationStack { ConditionEditor(original: nil, personID: personID) } }
@@ -148,7 +150,10 @@ struct PersonView: View {
     @ViewBuilder private var content: some View {
         switch section {
         case .stories:
-            if myStories.isEmpty { EmptyStateView(symbol: "text.bubble", title: "No stories yet", message: "Record a voice memory or write one down.") }
+            pendingCards(.stories)
+            if myStories.isEmpty && pending(in: .stories).isEmpty {
+                EmptyStateView(symbol: "text.bubble", title: "No stories yet", message: "Record a voice memory or write one down.")
+            }
             ForEach(myStories) { s in StoryRow(story: s, player: player) }
         case .photos:
             if app.canEdit {
@@ -158,7 +163,10 @@ struct PersonView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
             }
-            if myPhotos.isEmpty { EmptyStateView(symbol: "photo.on.rectangle", title: "No photos yet", message: "Photos you add here are tagged with them.") }
+            pendingCards(.photos)
+            if myPhotos.isEmpty && pending(in: .photos).isEmpty {
+                EmptyStateView(symbol: "photo.on.rectangle", title: "No photos yet", message: "Photos you add here are tagged with them.")
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
                 ForEach(myPhotos) { p in
                     Button { openPhoto = p } label: {
@@ -169,10 +177,14 @@ struct PersonView: View {
                 }
             }
         case .documents:
-            if myDocs.isEmpty { EmptyStateView(symbol: "doc", title: "No documents yet", message: "Papers scanned in the Vault and tagged with them show here.") }
+            pendingCards(.papers)
+            if myDocs.isEmpty && pending(in: .papers).isEmpty {
+                EmptyStateView(symbol: "doc", title: "No papers yet", message: "Papers you scan on the Papers tab, and tag with them, show here.")
+            }
             ForEach(myDocs) { d in DocumentRow(document: d) }
         case .health:
-            if myConditions.isEmpty {
+            pendingCards(.health)
+            if myConditions.isEmpty && pending(in: .health).isEmpty {
                 EmptyStateView(symbol: "heart.text.square", title: "No health entries", message: "Add what you know, even if it's uncertain.",
                                actionTitle: app.canEdit ? "Add a health entry" : nil, actionSymbol: "plus") { addingCondition = true }
             } else if app.canEdit {
@@ -180,6 +192,32 @@ struct PersonView: View {
                     .buttonStyle(SecondaryButtonStyle())
             }
             ForEach(myConditions) { c in ConditionRow(condition: c) }
+        }
+    }
+
+    /// Suggestions this relative sent about this person that are not in the record on this phone yet.
+    private func pending(in place: SuggestionPeople.Place) -> [SuggestionItem] {
+        guard app.role == .contributor else { return [] }
+        return suggestions.filter { item in
+            guard !item.isIncoming, item.status != .approved, item.status != .declined,
+                  let payload = item.payload, SuggestionPeople.place(payload) == place,
+                  SuggestionPeople.ids(in: payload).contains(personID) else { return false }
+            return !alreadyShown(payload)
+        }
+    }
+
+    @ViewBuilder private func pendingCards(_ place: SuggestionPeople.Place) -> some View {
+        ForEach(pending(in: place)) { PendingSuggestionCard(item: $0, phrase: app.approverPhrase) }
+    }
+
+    /// A new story, photo, paper or health entry is on the page once the shared record has it, so the waiting card goes.
+    private func alreadyShown(_ payload: RecordPayload) -> Bool {
+        switch payload {
+        case .story(let d): return stories.contains { $0.id == d.id }
+        case .photo(let d): return photos.contains { $0.id == d.id }
+        case .document(let d): return documents.contains { $0.id == d.id }
+        case .condition(let d): return conditions.contains { $0.id == d.id }
+        default: return false
         }
     }
 }

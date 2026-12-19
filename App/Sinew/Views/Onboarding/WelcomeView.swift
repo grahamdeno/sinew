@@ -18,17 +18,21 @@ struct WelcomeView: View {
                     Text("Your family's story, kept private and kept forever.")
                         .font(Typeface.serif(22, weight: .italic, relativeTo: .title3)).foregroundStyle(Palette.ink)
                     VStack(alignment: .leading, spacing: 16) {
-                        point("lock.shield", "End-to-end encrypted",
-                              "Only the relatives you invite can read it. Not us, not Apple.")
-                        point("arrow.triangle.2.circlepath", "Private sync, no ads",
-                              "Shared through our relay, which only ever holds locked data. No tracking.")
+                        point("lock.shield", "Private to your family",
+                              "Only the relatives you invite can read it. Sinew can't, and neither can Apple.")
+                        point("arrow.triangle.2.circlepath", "Shared just with them",
+                              "It passes between your family's iPhones, locked the whole way. No ads and no tracking.")
                         point("checkmark.seal", "You approve everything",
-                              "Relatives contribute; nothing joins the record until you say so.")
+                              "Relatives can suggest additions. Nothing joins the record until you say so.")
                     }
                     .cardStyle(padding: 18)
                     VStack(spacing: 12) {
                         Button("Start your family record") { path.append(.create) }.buttonStyle(PrimaryButtonStyle())
                         Button("I have an invitation") { path.append(.join) }.buttonStyle(SecondaryButtonStyle())
+                        Text("Got a text in Messages? Tap “I have an invitation”, then paste the message.")
+                            .font(.subheadline).foregroundStyle(Palette.muted)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
                         Button { path.append(.restore) } label: {
                             Text("Restore from a backup").font(.subheadline).foregroundStyle(Palette.mulberryInk)
                                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())

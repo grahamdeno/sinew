@@ -12,8 +12,8 @@ enum RelayError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notConfigured: return "Family sharing isn't switched on in this test build yet."
-        case .http(let code, let message): return message.isEmpty ? "The family server said no (\(code))." : message
-        case .offline: return "Couldn't reach the family server. Check your connection and try again."
+        case .http(let code, let message): return message.isEmpty ? "Sharing didn't go through (\(code)). Try again." : message
+        case .offline: return "Couldn't reach your family just now. Check your connection and try again."
         }
     }
     var isConflict: Bool { if case .http(409, _) = self { return true } else { return false } }
@@ -195,9 +195,9 @@ enum SyncFailure: LocalizedError, Equatable {
         switch self {
         case .incomplete: return "Some family records couldn't be checked, so they weren't shown. Try again later."
         case .tooManyLines: return "A family can have up to 12 lines."
-        case .missingKey: return "This iPhone is missing a key it needs. Restore from your backup, then try again."
-        case .notKeeperAnyMore: return "Another iPhone is now the keeper of this family."
-        case .needsTakeOver: return "This iPhone was restored from a backup. Make it the keeper on the Family sharing screen to share again."
+        case .missingKey: return "This iPhone is missing what it needs to open the shared record. Restore from your backup, then try again."
+        case .notKeeperAnyMore: return "Another iPhone is now the one that shares this family."
+        case .needsTakeOver: return "This iPhone was restored from a backup. On Family sharing, choose to share from this iPhone again."
         }
     }
 }

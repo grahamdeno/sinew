@@ -180,7 +180,7 @@ struct RemoteInviteKeeper {
             let body = Data(item.body.utf8)
             let hash = body.sha256.hex
             if let known = rec.numbers[String(item.n)] {
-                if known != hash { rec.kill("A request changed on the family server, so this invitation was stopped."); break }
+                if known != hash { rec.kill("A request changed while it was being sent, so this invitation was stopped."); break }
                 continue
             }
             if rec.requests[hash] != nil { continue }   // the same bytes again under another number: the first stands
@@ -205,7 +205,7 @@ struct RemoteInviteKeeper {
                 try await relay.putKeeperNonce(request.answer, inviteID: invite.inviteID, n: request.n)
             } catch let e as RelayError where e.isConflict {
                 // The relay holds a different answer for this request. This phone never made one (K2).
-                rec.kill("The family server's copy of this invitation doesn't match, so it was stopped.")
+                rec.kill("This invitation didn't match what this iPhone sent, so it was stopped.")
                 try save(rec)
                 return
             }
