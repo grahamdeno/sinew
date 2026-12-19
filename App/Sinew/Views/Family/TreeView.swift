@@ -1,13 +1,14 @@
 import SwiftData
 import SwiftUI
 
-/// Screen 2: the family tree, drawn full screen and centred on the keeper. The whole family is also in a
+/// Screen 2: the family tree, drawn full screen and centered on the keeper. The whole family is also in a
 /// searchable list ("Everyone"), filterable by family line.
 struct TreeView: View {
     @EnvironmentObject private var app: AppState
     @Query private var people: [Person]
     @Query private var relationships: [Relationship]
     @Query(sort: \PhotoItem.createdAt) private var photos: [PhotoItem]
+    @Query(sort: \SuggestionItem.createdAt, order: .reverse) private var suggestions: [SuggestionItem]
     @State private var adding = false
     @State private var quickAdd: QuickAddTarget?
     @State private var focusID: UUID?
@@ -60,6 +61,16 @@ struct TreeView: View {
             }
         }
         .screenBackground()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            let pending = PendingPeople.waiting(suggestions) { app.store.person($0) != nil }
+            if !showList, app.role == .contributor, !pending.isEmpty {
+                PendingPeopleBanner(items: pending, phrase: app.approverPhrase)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.bar)
+            }
+        }
         .navigationTitle(app.settingsData.familyName)
         .navigationBarTitleDisplayMode(.inline)
         // Find anyone from the bottom, where the thumb is. The list also holds "Add someone on their own".
@@ -150,6 +161,7 @@ struct EveryoneList: View {
     @Query private var relationships: [Relationship]
     @Query private var stories: [Story]
     @Query private var photos: [PhotoItem]
+    @Query(sort: \SuggestionItem.createdAt, order: .reverse) private var suggestions: [SuggestionItem]
     let rootID: UUID?
     var startSearching = false
     /// Shown in place of the drawn tree (large text): no title, search or toolbar of its own.
@@ -174,9 +186,18 @@ struct EveryoneList: View {
 
     struct Row: Identifiable { let id: Int; let members: [Person] }
 
+    /// Generations are counted from the person holding this phone when we know who they are.
+    /// Otherwise they stay counted from the keeper, and the labels use the keeper's name.
+    private var labelAnchor: UUID? {
+        if app.isKeeper { return rootID }
+        return app.viewerPersonID ?? rootID
+    }
+
+    private var nameTheKeeper: Bool { !app.isKeeper && app.viewerPersonID == nil }
+
     private var rows: [Row] {
-        guard let rootID else { return [Row(id: 0, members: visible)] }
-        let gens = graph.generations(from: rootID)
+        guard let labelAnchor else { return [Row(id: 0, members: visible)] }
+        let gens = graph.generations(from: labelAnchor)
         let grouped = Dictionary(grouping: visible) { gens[$0.id] ?? 99 }
         return grouped.keys.sorted().map { g in
             Row(id: g, members: grouped[g]!.sorted { ($0.side.rawValue, $0.birthYear ?? 9999, $0.givenName) < ($1.side.rawValue, $1.birthYear ?? 9999, $1.givenName) })
@@ -210,7 +231,7 @@ struct EveryoneList: View {
     }
 
     @ViewBuilder private func card(_ p: Person, wide: Bool) -> some View {
-        Button { onOpen(p.id) } label: { PersonCard(person: p, isRoot: p.id == rootID, fillsWidth: wide) }
+        Button { onOpen(p.id) } label: { PersonCard(person: p, isYou: p.id == youID, fillsWidth: wide) }
             .buttonStyle(.plain)
             .accessibilityAction(named: "Show in the tree") { onShow(p.id) }
             .contextMenu { Button("Show in the tree", systemImage: "tree") { onShow(p.id) } }
@@ -219,6 +240,10 @@ struct EveryoneList: View {
     private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                let pending = PendingPeople.waiting(suggestions) { app.store.person($0) != nil }
+                if app.role == .contributor, !pending.isEmpty {
+                    PendingPeopleBanner(items: pending, phrase: app.approverPhrase)
+                }
                 HStack {
                     Text("\(people.count) people · \(stories.count) stories · \(photos.count) photos")
                         .font(.subheadline).foregroundStyle(Palette.muted)
@@ -254,7 +279,24 @@ struct EveryoneList: View {
         .screenBackground()
     }
 
+    /// The person holding this phone, when they are in the tree. Never the keeper on a relative's phone.
+    private var youID: UUID? { app.isKeeper ? rootID : app.viewerPersonID }
+
     private func label(_ gen: Int) -> String {
+        if nameTheKeeper {
+            let name = app.keeperFirstName
+            switch gen {
+            case ...(-4): return "Earlier than \(name)'s great-grandparents"
+            case -3: return "\(name)'s great-grandparents"
+            case -2: return "\(name)'s grandparents"
+            case -1: return "\(name)'s parents, aunts and uncles"
+            case 0: return "\(name)'s generation"
+            case 1: return "\(name)'s children"
+            case 2: return "\(name)'s grandchildren"
+            case 99: return "Not connected yet"
+            default: return "Later generations"
+            }
+        }
         switch gen {
         case ...(-4): return "Earlier generations"
         case -3: return "Great-grandparents"
@@ -272,7 +314,8 @@ struct EveryoneList: View {
 struct PersonCard: View {
     @EnvironmentObject private var app: AppState
     let person: Person
-    var isRoot = false
+    /// This card is the person holding the phone. Never the keeper on an invited relative's phone.
+    var isYou = false
     /// Large text: the card takes the row's full width instead of a fixed 132 points.
     var fillsWidth = false
 
@@ -283,7 +326,7 @@ struct PersonCard: View {
                 Spacer()
                 SideTag(side: person.side)
             }
-            Text(person.givenName + (isRoot ? " (you)" : "")).font(Typeface.serif(17, relativeTo: .headline))
+            Text(person.givenName + (isYou ? " (you)" : "")).font(Typeface.serif(17, relativeTo: .headline))
                 .foregroundStyle(Palette.ink).lineLimit(fillsWidth ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
             if !person.familyName.isEmpty {
@@ -301,7 +344,7 @@ struct PersonCard: View {
         .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
         .padding(12)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(isRoot ? Palette.antiqueGold : .clear, lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(isYou ? Palette.antiqueGold : .clear, lineWidth: 2))
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens profile")
     }

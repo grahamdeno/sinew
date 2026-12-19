@@ -9,7 +9,7 @@ enum AddRelation: String, CaseIterable, Identifiable {
         case .parent: return "Parent"
         case .partner: return "Partner"
         case .child: return "Child"
-        case .sibling: return "Sibling"
+        case .sibling: return "Brother or sister"
         }
     }
     var symbol: String {
@@ -29,6 +29,7 @@ struct QuickPerson: Equatable {
     /// Last name at birth, asked when adding a partner or parent (change 41). Empty means the same as now.
     var birthName = ""
     var birthYear: Int?
+    var deathYear: Int?
     var isLiving = true
 
     var isEmpty: Bool { givenName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -225,7 +226,7 @@ struct FamilyBuilder {
             PersonData(givenName: q.givenName.trimmingCharacters(in: .whitespacesAndNewlines),
                        familyName: q.familyName.trimmingCharacters(in: .whitespacesAndNewlines),
                        birthName: PersonNames.storedBirthName(q.birthName, current: q.familyName),
-                       birthYear: q.birthYear, isLiving: q.isLiving, side: side,
+                       birthYear: q.birthYear, deathYear: q.isLiving ? nil : q.deathYear, isLiving: q.isLiving, side: side,
                        isPrivate: anchor.isPrivate || options.isPrivate)
         }
         func parent(_ from: UUID, _ to: UUID, _ q: RelationshipQualifier = options.qualifier) {

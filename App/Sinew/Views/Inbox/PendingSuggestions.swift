@@ -27,6 +27,30 @@ enum SuggestionPeople {
     }
 }
 
+/// A new person a relative suggested, before that person has a page of their own.
+struct PendingPeopleBanner: View {
+    let items: [SuggestionItem]
+    let phrase: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(items.count == 1 ? "1 person is waiting to be added" : "\(items.count) people are waiting to be added")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+            ForEach(items) { PendingSuggestionCard(item: $0, phrase: phrase) }
+        }
+    }
+}
+
+enum PendingPeople {
+    static func waiting(_ items: [SuggestionItem], alreadyThere: (UUID) -> Bool) -> [SuggestionItem] {
+        items.filter { item in
+            guard !item.isIncoming, item.status != .approved, item.status != .declined,
+                  let payload = item.payload, case .person(let person) = payload else { return false }
+            return !alreadyThere(person.id)
+        }
+    }
+}
+
 /// A suggestion the relative sent, shown where the finished item will live.
 struct PendingSuggestionCard: View {
     let item: SuggestionItem

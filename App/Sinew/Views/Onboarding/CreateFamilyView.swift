@@ -6,6 +6,8 @@ struct CreateFamilyView: View {
     @EnvironmentObject private var app: AppState
     @State private var givenName = ""
     @State private var surname = ""
+    @State private var sideA = "Mom's side"
+    @State private var sideB = "Dad's side"
     @State private var error: String?
     @FocusState private var focused: Bool
 
@@ -15,7 +17,13 @@ struct CreateFamilyView: View {
                 TextField("First name", text: $givenName).textContentType(.givenName).focused($focused)
                 TextField("Last name", text: $surname).textContentType(.familyName)
             } header: { Text("What's your name?") } footer: {
-                Text("You're the centre of your tree. Next you'll add the people around you.")
+                Text("You're the center of your tree. Next you'll add the people around you.")
+            }
+            Section {
+                TextField("One side of the family", text: $sideA)
+                TextField("The other side", text: $sideB)
+            } header: { Text("The two sides") } footer: {
+                Text("These start as Mom's side and Dad's side. Change them if those words don't fit, such as a parent's family. You can rename them anytime in Settings.")
             }
             if let error { Text(error).foregroundStyle(Palette.error) }
         }
@@ -35,9 +43,11 @@ struct CreateFamilyView: View {
         do {
             _ = try app.createVault()
             let first = givenName.trimmingCharacters(in: .whitespaces), last = surname.trimmingCharacters(in: .whitespaces)
+            let one = sideA.trimmingCharacters(in: .whitespacesAndNewlines)
+            let other = sideB.trimmingCharacters(in: .whitespacesAndNewlines)
             app.startFamily(familyName: "The \(last.isEmpty ? first : last) family", myGivenName: first, myFamilyName: last,
-                            sideA: "Mom's side", sideB: "Dad's side")
-        } catch { self.error = "Couldn't create your keys on this iPhone. Try again." }
+                            sideA: one.isEmpty ? "Mom's side" : one, sideB: other.isEmpty ? "Dad's side" : other)
+        } catch { self.error = "Couldn't finish setting up this iPhone. Try again." }
     }
 }
 
@@ -65,7 +75,9 @@ struct RecoveryCodeView: View {
                 }
                 Text(stepLabel == nil ? "Your recovery code" : "Save your recovery code")
                     .font(Typeface.serif(30, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
-                Text("Write it down, or print or save a copy, and keep it with your important papers. It is how you open this family record on a new iPhone, and how your family can keep the record if you can't. Sinew cannot look the code up for you, so the copy you keep is the one that matters.")
+                Text("Write it down, or print or save a copy, and keep it with your important papers. It is how your family keeps this record if you can't. Sinew cannot look the code up for you, so the copy you keep is the one that matters.")
+                Text("Opening this family record on a new iPhone takes both this code and a backup file. The code alone cannot bring the family back. Make the backup from Settings, under Keep it safe.")
+                    .foregroundStyle(Palette.ink)
                     .foregroundStyle(Palette.ink)
                 Text(code)
                     .font(.system(.title3, design: .monospaced).weight(.semibold))

@@ -99,7 +99,7 @@ struct RemoteInviteView: View {
                     .onSubmit { check() }
                 if let wrongMessage { Text(wrongMessage).foregroundStyle(Palette.error) }
             } header: { Text("Who is joining") } footer: {
-                Text("Only add someone whose voice you recognise on the call.")
+                Text("You place the call. Read the numbers back once before you tap Check code. A few mistypes are okay. Only add someone whose voice you recognize.")
             }
             .onAppear { codeFocused = true }
         } else if rec.needsUpdate && rec.requests.isEmpty {

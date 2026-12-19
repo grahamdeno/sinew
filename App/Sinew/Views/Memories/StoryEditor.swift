@@ -149,11 +149,8 @@ struct StoryEditor: View {
     private func save() async {
         if recorder.isRecording, case let (id, d)? = recorder.stop() { draft.audioID = id; draft.durationSeconds = d }
         draft.kind = draft.audioID != nil ? .voice : .written
-        // A written story left without a teller was most likely written by whoever holds the phone. A recording is
-        // never credited automatically: the voice may be a grandparent's.
-        if isNew, draft.kind == .written, draft.author.isEmpty, let me = app.keeperPersonID, let p = app.store.person(me) {
-            draft.author = p.givenName
-        }
+        // Left blank on purpose. A written story is not credited to whoever holds the phone, same as a recording,
+        // because the words may be someone else's.
         if draft.title.isEmpty && isNew { draft.title = StoryPrompts.all[promptIndex].0 }
         if await app.commit(.story(draft), note: note) {
             // The keeper's saved story now points at the new recording, so the old one can go.
@@ -172,7 +169,7 @@ struct StoryEditor: View {
     private var showRecordButton: Bool { mode == .voice && (draft.audioID == nil || recorder.isRecording) }
 
     @ViewBuilder private var detailFields: some View {
-        TextField("Title (the prompt if left empty)", text: $draft.title)
+        TextField("Title (the story idea if left empty)", text: $draft.title)
         TextField("Told or written by", text: $draft.author)
         TextField("When, for example 1960s", text: $draft.periodLabel)
     }

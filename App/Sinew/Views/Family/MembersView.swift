@@ -268,7 +268,9 @@ struct InviteView: View {
     private func message(for invite: Invite) -> String {
         let greeting = chosenName.isEmpty ? "Here's" : "\(chosenName), here's"
         let mine = app.keeperPersonID.flatMap { app.store.person($0)?.givenName.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
-        let call = mine.isEmpty ? "Then call me so we can check a code together." : "Then call \(mine) so we can check a code together."
+        let call = mine.isEmpty
+            ? "I will call you. Stay in Sinew and read me the 6 numbers on your screen."
+            : "\(mine) will call you. Stay in Sinew and read them the 6 numbers on your screen."
         return """
         \(greeting) your invitation to our family in Sinew. Open Sinew and tap 'I have an invitation'. Press and hold this message, tap Copy, then tap Paste. \(call)
 

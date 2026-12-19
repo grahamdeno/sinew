@@ -31,7 +31,7 @@ struct PhotoEditor: View {
                     Toggle("Approximate", isOn: $queue[index].whenApproximate)
                     TextField("Where", text: $queue[index].place)
                     NavigationLink { PeoplePicker(selection: $queue[index].personIDs) } label: {
-                        LabeledContent("People", value: queue[index].personIDs.isEmpty ? "Tag" : "\(queue[index].personIDs.count)")
+                        LabeledContent("About", value: queue[index].personIDs.isEmpty ? "Choose" : "\(queue[index].personIDs.count) people")
                     }
                     TextField("Caption", text: $queue[index].caption, axis: .vertical).lineLimit(2...6)
                 }

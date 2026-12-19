@@ -91,7 +91,7 @@ struct HealthView: View {
             Button("Create PDF") { makePDF() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The summary leaves encryption once you share it. Anyone you send it to can read and forward it.")
+            Text("This summary is a normal file once you send it. Anyone you share it with can read it and pass it on.")
         }
         .sheet(item: Binding(get: { shareURL.map(ShareBox.init) }, set: { if $0 == nil { cleanUp() } })) { box in
             ShareSheet(items: [box.url])

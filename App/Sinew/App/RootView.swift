@@ -9,8 +9,8 @@ struct RootView: View {
         ZStack(alignment: .top) {
             Group {
                 if app.keysUnavailable {
-                    EmptyStateView(symbol: "key.slash", title: "Sinew can't read its keys right now",
-                                   message: "Unlock your iPhone, then close Sinew from the app switcher and open it again. Nothing has been changed.")
+                    EmptyStateView(symbol: "key.slash", title: "Sinew couldn't open just now",
+                                   message: "Unlock your iPhone. Then swipe up from the bottom of the screen, swipe Sinew up and off, and open it again. Nothing has been changed.")
                         .frame(maxHeight: .infinity)
                 } else if !app.isSetUp {
                     WelcomeView()
@@ -72,6 +72,10 @@ struct MainTabs: View {
     @Query private var suggestions: [SuggestionItem]
 
     private var waiting: Int { suggestions.filter { $0.isIncoming && $0.status == .waiting }.count }
+    /// What a relative has sent that is not in the record on this phone yet.
+    private var sentWaiting: Int {
+        suggestions.filter { !$0.isIncoming && $0.status != .approved && $0.status != .declined }.count
+    }
 
     var body: some View {
         TabView {
@@ -84,8 +88,8 @@ struct MainTabs: View {
             NavigationStack { HealthView().accountButton() }
                 .tabItem { Label("Health", systemImage: "heart.text.square") }
             NavigationStack { InboxView().accountButton() }
-                .tabItem { Label("Inbox", systemImage: "tray") }
-                .badge(app.isKeeper ? waiting : 0)
+                .tabItem { Label(app.isKeeper ? "Inbox" : "Waiting", systemImage: "tray") }
+                .badge(app.isKeeper ? waiting : sentWaiting)
         }
         // "Record a story" from Siri, Spotlight or the Action button. Viewers can't add, so it just opens the app.
         .sheet(isPresented: $recordingStory) { NavigationStack { StoryEditor(about: storyAbout.map { [$0] } ?? []) } }

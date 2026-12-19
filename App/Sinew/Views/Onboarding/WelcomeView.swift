@@ -19,17 +19,21 @@ struct WelcomeView: View {
                         .font(Typeface.serif(22, weight: .italic, relativeTo: .title3)).foregroundStyle(Palette.ink)
                     VStack(alignment: .leading, spacing: 16) {
                         point("lock.shield", "Private to your family",
-                              "Only the relatives you invite can read it. Sinew can't, and neither can Apple.")
-                        point("arrow.triangle.2.circlepath", "Shared just with them",
-                              "It passes between your family's iPhones, locked the whole way. No ads and no tracking.")
-                        point("checkmark.seal", "You approve everything",
-                              "Relatives can suggest additions. Nothing joins the record until you say so.")
+                              "Only the people in the family can read it. Sinew can't, and neither can Apple.")
+                        point("arrow.triangle.2.circlepath", "Shared between their iPhones",
+                              "It passes locked between the family's iPhones. No ads and no tracking.")
+                        point("checkmark.seal", "One person approves additions",
+                              "Relatives can suggest stories and photos. The person who started the record decides what joins it.")
                     }
                     .cardStyle(padding: 18)
                     VStack(spacing: 12) {
-                        Button("Start your family record") { path.append(.create) }.buttonStyle(PrimaryButtonStyle())
-                        Button("I have an invitation") { path.append(.join) }.buttonStyle(SecondaryButtonStyle())
-                        Text("Got a text in Messages? Tap “I have an invitation”, then paste the message.")
+                        Button("I have an invitation") { path.append(.join) }.buttonStyle(PrimaryButtonStyle())
+                        Text("Someone texted you an invitation? Tap this, then paste the message.")
+                            .font(.subheadline).foregroundStyle(Palette.ink)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                        Button("Start your family record") { path.append(.create) }.buttonStyle(SecondaryButtonStyle())
+                        Text("Tap this only if you are starting the family's record on your own iPhone.")
                             .font(.subheadline).foregroundStyle(Palette.muted)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)

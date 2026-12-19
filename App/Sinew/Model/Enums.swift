@@ -72,7 +72,7 @@ enum RelationshipQualifier: String, Codable, CaseIterable, Identifiable {
     case biological, adoptive, step, foster
     var id: String { rawValue }
     /// Shown to people; the stored raw value stays "biological".
-    var label: String { self == .biological ? "Birth" : rawValue.capitalized }
+    var label: String { self == .biological ? "Biological" : rawValue.capitalized }
     /// Only biological links count toward family health patterns.
     var countsForHealth: Bool { self == .biological }
 }

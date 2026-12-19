@@ -99,6 +99,11 @@ struct QuickAddSheet: View {
                         } else {
                             Toggle("Still living", isOn: $entry.isLiving).tint(Palette.mulberry)
                         }
+                        if !entry.isLiving && (relation != .parent || entry.livingAnswered) {
+                            TextField("Year of death (if you know it)", text: $entry.deathYear)
+                                .keyboardType(.numberPad)
+                                .accessibilityLabel("Year of death")
+                        }
                         ForEach(matches(for: entry)) { match in
                             Button {
                                 let m = MatchLink(entryID: entry.id, personID: match.id)
@@ -345,13 +350,15 @@ struct QuickEntry: Identifiable, Equatable {
     var familyName = ""
     var birthName = ""
     var birthYear = ""
+    var deathYear = ""
     var isLiving = true
     /// False until they tap Yes or No. Parents and grandparents require an answer.
     var livingAnswered = false
 
     var person: QuickPerson {
         QuickPerson(givenName: givenName, familyName: familyName, birthName: birthName,
-                    birthYear: Int(birthYear.trimmingCharacters(in: .whitespaces)), isLiving: isLiving)
+                    birthYear: Int(birthYear.trimmingCharacters(in: .whitespaces)),
+                    deathYear: Int(deathYear.trimmingCharacters(in: .whitespaces)), isLiving: isLiving)
     }
 }
 

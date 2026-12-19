@@ -119,6 +119,11 @@ struct FamilyInterviewView: View {
                         } else {
                             Toggle("Still living", isOn: $entry.isLiving).tint(Palette.mulberry)
                         }
+                        if !entry.isLiving && (relation(for: step) != .parent || entry.livingAnswered) {
+                            TextField("Year of death (if you know it)", text: $entry.deathYear)
+                                .keyboardType(.numberPad)
+                                .accessibilityLabel("Year of death")
+                        }
                     }
                     .padding(.vertical, 4)
                 }
@@ -229,7 +234,7 @@ struct FamilyInterviewView: View {
         switch step {
         case .partner: return "Your current partner. Add former or late partners from the tree, where you can mark them as former."
         case .rootParents: return "A new family line is named after the parent on it. You can rename lines in Settings."
-        case .rootSiblings: return "They're linked to your parents automatically. Add half-siblings later from their profile."
+        case .rootSiblings: return "They're linked to your parents automatically. Add half brothers or sisters later from their profile."
         case .rootChildren:
             let current = graph.currentPartners(of: a.id).compactMap { id in people.first { $0.id == id }?.givenName }
             return current.count == 1

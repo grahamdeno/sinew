@@ -42,7 +42,7 @@ struct PersonView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header(person)
                     if let onCenter {
-                        Button("Centre the tree on \(person.givenName)", systemImage: "scope") { onCenter() }
+                        Button("Center the tree on \(person.givenName)", systemImage: "scope") { onCenter() }
                             .buttonStyle(SecondaryButtonStyle())
                     }
                     if canInvite(person) {

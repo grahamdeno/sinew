@@ -26,7 +26,7 @@ struct JoinFamilyView: View {
                     Text(invite.role == .contributor ? "You'll be able to view and suggest additions." : "You'll be able to view the family record.")
                         .font(.subheadline).foregroundStyle(Palette.muted)
                     if invite.remote {
-                        Text("After you ask to join, call \(hostPhrase). This screen will show 6 numbers to read out, so they know it's really you.")
+                        Text("After you ask to join, stay on the next screen. \(hostPhrase.capitalizedFirst) will call you. Read them the 6 numbers so they know it's really you.")
                             .font(.subheadline).foregroundStyle(Palette.muted)
                     }
                 }
@@ -139,23 +139,23 @@ struct JoinWaitingView: View {
         VStack(spacing: 18) {
             Spacer()
             ProgressView().tint(Palette.mulberryInk)
-            Text("Waiting for \(app.approverPhrase)").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+            Text("\(app.approverPhrase.capitalizedFirst) will call you").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
                 .multilineTextAlignment(.center)
-            Text("\(app.approverPossessive.capitalizedFirst) iPhone shows your name. Once they tap Add, the family record appears here.")
+            Text("Stay on this screen. \(app.approverPossessive.capitalizedFirst) iPhone shows your name. Once they tap Add, the family record appears here.")
                 .multilineTextAlignment(.center).foregroundStyle(Palette.muted)
             if let attempt = sync.joining {
                 // Joined by link: read the code aloud. The other person types it (change 40, J3).
                 if !attempt.failed.isEmpty {
                     Text(attempt.failed).foregroundStyle(Palette.error).multilineTextAlignment(.center)
                 } else if let code = sync.joinCode {
-                    Text("Now call \(app.approverPhrase) and read them these 6 numbers so they know it's really you.")
+                    Text("\(app.approverPhrase.capitalizedFirst) will call you. Stay on this screen and read them these 6 numbers.")
                         .font(.headline).foregroundStyle(Palette.plumNoir).multilineTextAlignment(.center)
                     Text(code).font(.system(size: 44, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.plumNoir)
                         .accessibilityLabel("The 6 numbers. \(code.filter(\.isNumber).map { String($0) }.joined(separator: " "))")
                     Text("\(app.approverPossessive.capitalizedFirst) iPhone has a box for these numbers. If they say the numbers don't match, tap Cancel request below.")
                         .font(.footnote).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
                 } else {
-                    Text("Waiting for \(app.approverPossessive) iPhone to answer. Stay on this screen.")
+                    Text("Stay on this screen. \(app.approverPhrase.capitalizedFirst) will call you when the 6 numbers appear.")
                         .foregroundStyle(Palette.muted).multilineTextAlignment(.center)
                 }
             } else if let code = sync.safetyCode() {

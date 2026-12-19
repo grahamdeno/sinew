@@ -38,7 +38,7 @@ struct InboxView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                ScreenTitle(text: "Inbox")
+                ScreenTitle(text: app.isKeeper ? "Inbox" : "Waiting")
                 if app.isKeeper {
                     Text("Nothing joins the family record until you approve it.").font(.subheadline).foregroundStyle(Palette.muted)
                     if app.link == nil {

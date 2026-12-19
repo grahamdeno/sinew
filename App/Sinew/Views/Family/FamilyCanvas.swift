@@ -51,7 +51,7 @@ private extension View {
 /// The family tree, drawn: portraits in boxes joined by lines, centred on one person. Grandparents and parents sit
 /// above, brothers and sisters to the left, partners to the right, children below grouped by their other parent.
 /// Every missing relative is an empty dashed box: tap it, type a name, and the person is added already linked.
-/// Tap anyone to open their page. Centre the tree from their page, or press and hold their box.
+/// Tap anyone to open their page. Center the tree from their page, or press and hold their box.
 /// Pinch to zoom (zoom steps are accessibility actions); drag to move around.
 struct FamilyCanvas: View {
     @EnvironmentObject private var app: AppState
@@ -208,9 +208,9 @@ struct FamilyCanvas: View {
                 .accessibilityValue(faded(p) ? "Outside the chosen family line" : "")
                 .modifier(SpringIn(active: fresh.contains(p.id) && !reduceMotion))
                 .contextMenu {
-                    Button("Centre the tree on \(p.givenName)", systemImage: "scope") { centerOn(p.id) }
+                    Button("Center the tree on \(p.givenName)", systemImage: "scope") { centerOn(p.id) }
                 }
-                .accessibilityAction(named: "Centre the tree on them") { centerOn(p.id) }
+                .accessibilityAction(named: "Center the tree on them") { centerOn(p.id) }
                 .treeNode(n.key)
         case .unnamed(let p):
             EmptyBox(title: "Add parent's name", detail: "", compact: compact, width: w) { onName(p) }
@@ -299,7 +299,7 @@ struct FamilyCanvas: View {
 
     /// One control on the tree: put the person in the middle back in the middle, at normal size.
     private var centreButton: some View {
-        zoomButton("scope", "Centre on \(focus?.givenName ?? "them")") { zoom = 1; centre(animated: true) }
+        zoomButton("scope", "Center on \(focus?.givenName ?? "them")") { zoom = 1; centre(animated: true) }
             .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).stroke(Palette.divider))
             .padding(Space.m)
@@ -440,7 +440,7 @@ struct FamilyCanvas: View {
         // Brothers and sisters, oldest first, then an empty box.
         let sibs = graph.siblings(of: focus.id).sorted { (person($0)?.birthYear ?? 9999) < (person($1)?.birthYear ?? 9999) }
         l.siblings = sibs.compactMap { id in
-            person(id).map { TreeNode(key: key(id), kind: .person($0, note: graph.isHalfSibling(focus.id, id) ? "Half-sibling" : nil)) }
+            person(id).map { TreeNode(key: key(id), kind: .person($0, note: graph.isHalfSibling(focus.id, id) ? "Half brother or sister" : nil)) }
         }
         if app.canEdit {
             l.siblings.insert(TreeNode(key: "s:sibling", kind: .slot(slot(.sibling, of: focus, title: "Add brother or sister", detail: ""))), at: 0)

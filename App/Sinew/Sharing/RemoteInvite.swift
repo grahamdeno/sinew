@@ -233,8 +233,11 @@ struct RemoteInviteKeeper {
                               joinerSignPub: j.signPub, joinerAgreePub: j.agreePub, keeperNonce: request.keeperNonce, nonceJ: nonceJ))
     }
 
-    /// Compares the typed code with every request whose reveal matched (K5a). One retry for a typing mistake;
-    /// a second wrong code, or a code that matches two requests, stops the invitation.
+    /// How many mistyped codes are allowed before the invitation stops. This phone counts them. The relay does not.
+    static let maxWrongCodes = 5
+
+    /// Compares the typed code with every request whose reveal matched (K5a). A few typing mistakes are allowed;
+    /// more than that, or a code that matches two requests, stops the invitation.
     func check(_ typed: Int, _ rec: inout RemoteInviteRecord) -> CodeResult {
         guard !rec.dead, !rec.added, let invite = rec.invite else { return .dead }
         if rec.isExpired { rec.kill("This invitation expired after 24 hours."); return .dead }
@@ -242,7 +245,10 @@ struct RemoteInviteKeeper {
         if matches.count == 1 { rec.checkedHash = matches[0].hash; return .match(hash: matches[0].hash) }
         if matches.count > 1 { rec.kill("The code matched more than one phone, so this invitation was stopped."); return .dead }
         rec.wrongTries += 1
-        if rec.wrongTries >= 2 { rec.kill("The code didn't match twice, so this invitation was stopped."); return .dead }
+        if rec.wrongTries >= Self.maxWrongCodes {
+            rec.kill("The code didn't match \(Self.maxWrongCodes) times, so this invitation was stopped.")
+            return .dead
+        }
         return .wrong
     }
 

@@ -82,6 +82,25 @@ final class AppState: ObservableObject {
         return LineData(id: .newLine(), name: name, colorIndex: color, sortIndex: (lines.map(\.sortIndex).max() ?? -1) + 1).cleaned
     }
 
+    /// The person this phone belongs to: the keeper's own person, or the invited relative once they are linked.
+    var viewerPersonID: UUID? {
+        if isKeeper { return settings?.keeperID }
+        return store.members().first { $0.memberID == identity.memberID }?.personID
+    }
+
+    /// The keeper's first name, for labels on a relative's phone when their own person isn't linked yet.
+    var keeperFirstName: String {
+        if let id = settings?.keeperID,
+           let name = store.person(id)?.givenName.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        if let member = store.members().first(where: { $0.role == .keeper }) {
+            let first = member.name.split(separator: " ").first.map(String.init) ?? ""
+            if !first.isEmpty { return first }
+        }
+        return "the family"
+    }
+
     var keeperPersonID: UUID? {
         if let id = settings?.keeperID { return id }
         if let link, let me = store.members().first(where: { $0.memberID == identity.memberID }) { _ = link; return me.personID }
