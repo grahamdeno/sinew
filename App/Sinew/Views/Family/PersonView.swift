@@ -2,7 +2,7 @@ import PhotosUI
 import SwiftData
 import SwiftUI
 
-/// Screen 3: a person's profile with their stories, photos, documents and health.
+/// A person's page: their name, their years, and their stories. Family links live one step away.
 struct PersonView: View {
     @EnvironmentObject private var app: AppState
     let personID: UUID
@@ -10,22 +10,15 @@ struct PersonView: View {
     @Query private var relationships: [Relationship]
     @Query(sort: \Story.createdAt, order: .reverse) private var stories: [Story]
     @Query(sort: \PhotoItem.createdAt, order: .reverse) private var photos: [PhotoItem]
-    @Query private var documents: [DocumentItem]
+    @Query(sort: \DocumentItem.createdAt, order: .reverse) private var documents: [DocumentItem]
     @Query private var conditions: [Condition]
-    @Query private var members: [MemberProfile]
     @EnvironmentObject private var sync: SyncEngine
-    @State private var inviting = false
     @State private var editing = false
     @State private var addingStory = false
-    @State private var addingCondition = false
-    @State private var section: Part = .stories
-    @State private var addingRelative: AddRelation?
-    @StateObject private var player = AudioPlayer()
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var importedPhotos: [PhotoData] = []
-    @State private var openPhoto: PhotoItem?
-
-    enum Part: String, CaseIterable { case stories = "Stories", photos = "Photos", documents = "Papers", health = "Health" }
+    @StateObject private var player = AudioPlayer()
+    @Query(sort: \SuggestionItem.createdAt, order: .reverse) private var suggestions: [SuggestionItem]
 
     private var person: Person? { people.first { $0.id == personID } }
     private var myStories: [Story] { stories.filter { $0.personIDs.contains(personID) } }
@@ -38,26 +31,59 @@ struct PersonView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header(person)
-                    if canInvite(person) {
-                        // Invite starts from the person: their name and family line are already chosen.
-                        Button("Invite \(person.givenName) to the family", systemImage: "person.badge.plus") { inviting = true }
-                            .buttonStyle(SecondaryButtonStyle())
+                    NavigationLink {
+                        PersonFamilyView(personID: personID)
+                    } label: {
+                        HStack {
+                            Text("\(person.givenName)'s family")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Palette.muted)
+                        }
+                        .font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
+                        .frame(minHeight: 44)
                     }
+                    if !person.notes.isEmpty { Text(person.notes).foregroundStyle(Palette.ink) }
+                    pendingCards(.stories)
+                    if myStories.isEmpty && pending(in: .stories).isEmpty {
+                        EmptyStateView(symbol: "text.bubble", title: "No stories yet",
+                                       message: app.canEdit ? "Record a story about \(person.givenName)."
+                                                            : "Stories your family saves show here.")
+                    }
+                    ForEach(myStories) { s in StoryRow(story: s, player: player) }
                     if app.canEdit {
-                        AddRelativesBar { addingRelative = $0 }
+                        PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+                            Text("Add photos of \(person.givenName)")
+                                .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
                     }
-                    if !person.notes.isEmpty { Text(person.notes).foregroundStyle(Palette.ink).cardStyle() }
-                    RelationshipsSection(person: person.data)
-                    Picker("Section", selection: $section) {
-                        Text("Stories \(myStories.count)").tag(Part.stories)
-                        Text("Photos \(myPhotos.count)").tag(Part.photos)
-                        Text("Papers \(myDocs.count)").tag(Part.documents)
-                        Text("Health").tag(Part.health)
+                    if !myPhotos.isEmpty || !pending(in: .photos).isEmpty {
+                        NavigationLink {
+                            PersonPhotosView(personID: personID)
+                        } label: {
+                            Text(myPhotos.isEmpty ? "Photos waiting" : "Photos of \(person.givenName)")
+                                .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
                     }
-                    .pickerStyle(.segmented)
-                .sensoryFeedback(.selection, trigger: section)
-                    content
-                    AudienceLabel(scope: app.store.policy.scope(of: person.data))
+                    if !myDocs.isEmpty {
+                        NavigationLink {
+                            PersonPapersView(personID: personID)
+                        } label: {
+                            Text("Papers about \(person.givenName)")
+                                .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                    }
+                    if !myConditions.isEmpty {
+                        NavigationLink {
+                            PersonHealthView(personID: personID)
+                        } label: {
+                            Text("Health notes about \(person.givenName)")
+                                .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                    }
                 }
                 .padding(20)
             }
@@ -66,26 +92,12 @@ struct PersonView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if app.canEdit {
-                    ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true } }
+                    ToolbarItem(placement: .primaryAction) { Button("Edit details") { editing = true } }
                 }
             }
             .sheet(isPresented: $editing) { NavigationStack { PersonEditor(original: person.data) } }
-            .sheet(isPresented: $inviting) {
-                // Same rule as the tree's Invite: straight to the code once sharing is set up and the recovery code is saved;
-                // otherwise Family sharing walks through those steps first.
-                if SyncEngine.isAvailable, app.link != nil, app.recoveryCodeSaved, !sync.needsReclaim() {
-                    NavigationStack { InviteView(personID: personID) }
-                } else {
-                    NavigationStack {
-                        MembersView()
-                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inviting = false } } }
-                    }
-                }
-            }
-            .sheet(item: $addingRelative) { r in NavigationStack { QuickAddSheet(anchor: person.data, relation: r) } }
+            .task { sync.reconcileOutgoingSuggestions() }
             .sheet(isPresented: $addingStory) { NavigationStack { StoryEditor(about: [personID]) } }
-            .sheet(isPresented: $addingCondition) { NavigationStack { ConditionEditor(original: nil, personID: personID) } }
-            .sheet(item: $openPhoto) { p in NavigationStack { PhotoEditor(queue: [p.data], isNew: false) } }
             .sheet(isPresented: Binding(get: { !importedPhotos.isEmpty }, set: { if !$0 { importedPhotos = [] } })) {
                 NavigationStack { PhotoEditor(queue: importedPhotos, isNew: true) }
             }
@@ -96,7 +108,6 @@ struct PersonView: View {
                     for item in items {
                         guard let data = try? await item.loadTransferable(type: Data.self),
                               let id = try? AttachmentStore.shared.save(MemoriesView.normalized(data)) else { continue }
-                        // Photos added from a profile are already tagged with that person.
                         drafts.append(PhotoData(attachmentID: id, personIDs: [personID]))
                     }
                     pickerItems = []
@@ -117,11 +128,6 @@ struct PersonView: View {
         }
     }
 
-    /// The keeper can invite a living relative who isn't a member yet (not themselves).
-    private func canInvite(_ p: Person) -> Bool {
-        app.isKeeper && p.isLiving && p.id != app.keeperPersonID && !members.contains { $0.personID == p.id }
-    }
-
     private func header(_ p: Person) -> some View {
         HStack(alignment: .top, spacing: 14) {
             InitialBadge(person: p.data, size: 72)
@@ -131,49 +137,188 @@ struct PersonView: View {
                     .font(.subheadline).foregroundStyle(Palette.muted)
                 HStack {
                     SideTag(side: p.side)
-                    if !p.birthName.isEmpty { Tag(text: "Born \(p.birthName)") }
+                    if let born = PersonNames.bornAs(p.data) { Tag(text: "Born \(born)") }
                     if p.isPrivate { Tag(text: "Only you", kind: .plum) }
+                }
+                // A line of its own, so several names wrap at large text sizes instead of clipping (change 45).
+                let others = PersonNames.otherNames(p.data)
+                if !others.isEmpty {
+                    Text("Also \(others.joined(separator: ", "))").font(.subheadline).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if !p.sourceName.isEmpty { Text("Added by \(p.sourceName)").font(.caption).foregroundStyle(Palette.muted) }
             }
         }
     }
 
-    @ViewBuilder private var content: some View {
-        switch section {
-        case .stories:
-            if myStories.isEmpty { EmptyStateView(symbol: "text.bubble", title: "No stories yet", message: "Record a voice memory or write one down.") }
-            ForEach(myStories) { s in StoryRow(story: s, player: player) }
-        case .photos:
-            if app.canEdit {
-                PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
-                    Label("Add photos of \(person?.givenName ?? "them")", systemImage: "photo.badge.plus")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+    /// Suggestions this relative sent about this person that are not in the record on this phone yet.
+    private func pending(in place: SuggestionPeople.Place) -> [SuggestionItem] {
+        guard app.role == .contributor else { return [] }
+        return suggestions.filter { item in
+            guard !item.isIncoming, item.status != .approved, item.status != .declined,
+                  let payload = item.payload, SuggestionPeople.place(payload) == place,
+                  SuggestionPeople.ids(in: payload).contains(personID) else { return false }
+            return !alreadyShown(payload)
+        }
+    }
+
+    @ViewBuilder private func pendingCards(_ place: SuggestionPeople.Place) -> some View {
+        ForEach(pending(in: place)) { PendingSuggestionCard(item: $0, phrase: app.approverPhrase) }
+    }
+
+    /// A new story, photo, paper or health entry is on the page once the shared record has it, so the waiting card goes.
+    private func alreadyShown(_ payload: RecordPayload) -> Bool {
+        switch payload {
+        case .story(let d): return stories.contains { $0.id == d.id }
+        case .photo(let d): return photos.contains { $0.id == d.id }
+        default: return false
+        }
+    }
+}
+
+/// Papers tagged to one person, reached from their page.
+struct PersonPapersView: View {
+    let personID: UUID
+    @Query(sort: \DocumentItem.createdAt, order: .reverse) private var documents: [DocumentItem]
+    @Query private var people: [Person]
+
+    private var mine: [DocumentItem] { documents.filter { $0.personIDs.contains(personID) } }
+    private var name: String { people.first { $0.id == personID }?.givenName ?? "them" }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if mine.isEmpty {
+                    EmptyStateView(symbol: "doc", title: "No papers yet", message: "Papers your family saves show here.")
                 }
-                .buttonStyle(SecondaryButtonStyle())
+                ForEach(mine) { DocumentRow(document: $0) }
             }
-            if myPhotos.isEmpty { EmptyStateView(symbol: "photo.on.rectangle", title: "No photos yet", message: "Photos you add here are tagged with them.") }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
-                ForEach(myPhotos) { p in
-                    Button { openPhoto = p } label: {
-                        SealedImage(attachmentID: p.attachmentID).frame(height: 100).clipShape(RoundedRectangle(cornerRadius: 10))
+            .padding(20)
+        }
+        .screenBackground()
+        .navigationTitle("Papers about \(name)")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Health notes for one person, reached from their page.
+struct PersonHealthView: View {
+    let personID: UUID
+    @Query private var conditions: [Condition]
+    @Query private var people: [Person]
+
+    private var mine: [Condition] { conditions.filter { $0.personID == personID } }
+    private var name: String { people.first { $0.id == personID }?.givenName ?? "them" }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if mine.isEmpty {
+                    EmptyStateView(symbol: "heart.text.square", title: "No health notes yet",
+                                   message: "Health notes your family saves show here.")
+                }
+                ForEach(mine) { ConditionRow(condition: $0) }
+            }
+            .padding(20)
+        }
+        .screenBackground()
+        .navigationTitle("Health notes about \(name)")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Adding people, inviting, and family links. One step away from the person's stories.
+struct PersonFamilyView: View {
+    @EnvironmentObject private var app: AppState
+    let personID: UUID
+    @Query private var people: [Person]
+    @Query private var members: [MemberProfile]
+    @State private var inviting = false
+    @State private var addingRelative: AddRelation?
+
+    private var person: Person? { people.first { $0.id == personID } }
+
+    var body: some View {
+        if let person {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if canInvite(person) {
+                        Button("Invite \(person.givenName) to the family", systemImage: "person.badge.plus") { inviting = true }
+                            .buttonStyle(SecondaryButtonStyle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(p.caption.isEmpty ? "Photo" : p.caption)
+                    if app.canEdit {
+                        AddRelativesBar { addingRelative = $0 }
+                    }
+                    RelationshipsSection(person: person.data)
+                }
+                .padding(20)
+            }
+            .screenBackground()
+            .navigationTitle("\(person.givenName)'s family")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $inviting) { NavigationStack { InviteSetupView(personID: personID) } }
+            .sheet(item: $addingRelative) { r in NavigationStack { QuickAddSheet(anchor: person.data, relation: r) } }
+        }
+    }
+
+    private func canInvite(_ p: Person) -> Bool {
+        app.isKeeper && p.isLiving && p.id != app.keeperPersonID && !members.contains { $0.personID == p.id }
+    }
+}
+
+/// Photos of one person, reached from their page when there is something to see.
+struct PersonPhotosView: View {
+    let personID: UUID
+    @Query(sort: \PhotoItem.createdAt, order: .reverse) private var photos: [PhotoItem]
+    @Query private var people: [Person]
+    @State private var openPhoto: PhotoItem?
+    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var importedPhotos: [PhotoData] = []
+    @EnvironmentObject private var app: AppState
+
+    private var mine: [PhotoItem] { photos.filter { $0.personIDs.contains(personID) } }
+    private var name: String { people.first { $0.id == personID }?.givenName ?? "them" }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if app.canEdit {
+                    PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+                        Text("Add photos of \(name)").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
+                    ForEach(mine) { p in
+                        Button { openPhoto = p } label: {
+                            SealedImage(attachmentID: p.attachmentID).frame(height: 100).clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(p.caption.isEmpty ? "Photo" : p.caption)
+                    }
                 }
             }
-        case .documents:
-            if myDocs.isEmpty { EmptyStateView(symbol: "doc", title: "No documents yet", message: "Papers scanned in the Vault and tagged with them show here.") }
-            ForEach(myDocs) { d in DocumentRow(document: d) }
-        case .health:
-            if myConditions.isEmpty {
-                EmptyStateView(symbol: "heart.text.square", title: "No health entries", message: "Add what you know, even if it's uncertain.",
-                               actionTitle: app.canEdit ? "Add a health entry" : nil, actionSymbol: "plus") { addingCondition = true }
-            } else if app.canEdit {
-                Button("Add a health entry", systemImage: "plus") { addingCondition = true }
-                    .buttonStyle(SecondaryButtonStyle())
+            .padding(20)
+        }
+        .screenBackground()
+        .navigationTitle("Photos of \(name)")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $openPhoto) { p in NavigationStack { PhotoEditor(queue: [p.data], isNew: false) } }
+        .sheet(isPresented: Binding(get: { !importedPhotos.isEmpty }, set: { if !$0 { importedPhotos = [] } })) {
+            NavigationStack { PhotoEditor(queue: importedPhotos, isNew: true) }
+        }
+        .onChange(of: pickerItems) { _, items in
+            guard !items.isEmpty else { return }
+            Task {
+                var drafts: [PhotoData] = []
+                for item in items {
+                    guard let data = try? await item.loadTransferable(type: Data.self),
+                          let id = try? AttachmentStore.shared.save(MemoriesView.normalized(data)) else { continue }
+                    drafts.append(PhotoData(attachmentID: id, personIDs: [personID]))
+                }
+                pickerItems = []
+                importedPhotos = drafts
             }
-            ForEach(myConditions) { c in ConditionRow(condition: c) }
         }
     }
 }

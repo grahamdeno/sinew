@@ -31,7 +31,7 @@ struct FamilyLinesView: View {
                     .accessibilityAction(named: "Remove") { if count(l.id) == 0 { removing = l } }
                 }
             } header: { Text("Family lines") } footer: {
-                Text("Each family, such as your mother's, your father's or a partner's, can have its own line. You choose which relatives see each line. A line can be removed once nobody is on it.")
+                Text("Family lines control which side of the family can see which people. Your mother's family and your father's family can stay separate, and you choose which relatives see each one. A line can be removed once nobody is on it.")
             }
             if lines.contains(where: { (names[$0.id.rawValue] ?? $0.name) != $0.name }) {
                 Section { Button("Save names") { for l in lines { rename(l) } } }

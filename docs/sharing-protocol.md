@@ -79,6 +79,8 @@ keeper in the manifest before applying it. The newest `updatedAt` inside the pla
    call before the keeper taps Add.
 4. The keeper's phone writes a new manifest with the member, then seals each granted scope key to the member.
 
+The link may also carry `n`, the inviter's first name, so the relative's phone can say it. It is display only: not signed, not part of the join request, and never sent to the relay. Older apps ignore it. A missing or unusable name is shown as "the person who invited you".
+
 ## Suggesting and approving
 
 - A contributor never writes records. Each addition or edit becomes a suggestion: the proposed record plus a short
@@ -175,6 +177,10 @@ commit-reveal safety code); one keeper plus a recovery key, no co-keepers yet; i
 ## Record format note (build 1006)
 
 - A partner relationship record may carry `ended: true` (divorced, separated or widowed). The field is optional and written only when true; absent means false. No key, envelope, signature or relay rule changes. Builds before 1006 ignore the field and drop it if they re-save that record.
+
+## Record format note (change 45, other last names)
+
+- A person record may carry `otherNames`, a list of other last names. The field is optional: a record without it (written by an older build) means "not stated", and applying it or approving a suggestion that lacks it keeps the stored list. Builds with this change always write the field, so an empty list clears. Readers clamp what they receive: at most 8 entries, 60 characters each, trimmed, no blanks, no repeats, none equal to the current or birth last name. The names are inside the person record, sealed in that person's scope, so exactly the members who can see the person see them. No key, envelope, signature or relay rule changes. Builds before this change ignore the field and drop it if they re-save that record; the keeper's stored list survives because a missing field never erases.
 
 ## Version 1.2: family lines (reviewed by Fable twice, 12 December 2026; all findings folded in)
 

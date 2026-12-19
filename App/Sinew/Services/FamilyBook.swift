@@ -33,7 +33,7 @@ enum FamilyBook {
             text("A family book, made with Sinew", .italicSystemFont(ofSize: 14), color: .darkGray)
             for p in people {
                 newPage()
-                text(p.fullName, serifSmall)
+                text(PersonNames.described(p.data), serifSmall)
                 text([p.lifespan, p.birthPlace].filter { !$0.isEmpty }.joined(separator: " · "), .systemFont(ofSize: 12), color: .darkGray, gap: 12)
                 if !p.notes.isEmpty { text(p.notes, .systemFont(ofSize: 12), gap: 12) }
                 for s in stories where s.personIDs.contains(p.id) {

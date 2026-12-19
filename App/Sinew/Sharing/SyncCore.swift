@@ -12,8 +12,8 @@ enum RelayError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notConfigured: return "Family sharing isn't switched on in this test build yet."
-        case .http(let code, let message): return message.isEmpty ? "The family server said no (\(code))." : message
-        case .offline: return "Couldn't reach the family server. Check your connection and try again."
+        case .http(let code, let message): return message.isEmpty ? "Sharing didn't go through (\(code)). Try again." : message
+        case .offline: return "Couldn't reach your family just now. Check your connection and try again."
         }
     }
     var isConflict: Bool { if case .http(409, _) = self { return true } else { return false } }
@@ -115,6 +115,9 @@ struct SharingState: Codable, Equatable {
     var remoteInvites: [String: RemoteInviteRecord] = [:]
     /// Relative: joining by link (change 40, J1).
     var joining: JoinAttempt?
+    /// Set once person records already seen have been applied again, so a phone that updated after the keeper
+    /// added other last names (change 45) receives them without waiting for the next edit (Fable D2).
+    var replayedPeople = false
 
     init() {}
 
@@ -128,6 +131,7 @@ struct SharingState: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case published, heads, granted, pendingMembers, confirmedWidening, seen, seenSeq, wasMember, unopenedSuggestions
         case pendingRemovals, restoredNeedsMerge, dropUnreadable, unconfirmedScopes, remoteInvites, joining
+        case replayedPeople
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -146,6 +150,7 @@ struct SharingState: Codable, Equatable {
         unconfirmedScopes = try c.decodeIfPresent([String].self, forKey: .unconfirmedScopes) ?? []
         remoteInvites = try c.decodeIfPresent([String: RemoteInviteRecord].self, forKey: .remoteInvites) ?? [:]
         joining = try c.decodeIfPresent(JoinAttempt.self, forKey: .joining)
+        replayedPeople = try c.decodeIfPresent(Bool.self, forKey: .replayedPeople) ?? false
     }
 }
 
@@ -190,9 +195,9 @@ enum SyncFailure: LocalizedError, Equatable {
         switch self {
         case .incomplete: return "Some family records couldn't be checked, so they weren't shown. Try again later."
         case .tooManyLines: return "A family can have up to 12 lines."
-        case .missingKey: return "This iPhone is missing a key it needs. Restore from your backup, then try again."
-        case .notKeeperAnyMore: return "Another iPhone is now the keeper of this family."
-        case .needsTakeOver: return "This iPhone was restored from a backup. Make it the keeper on the Family sharing screen to share again."
+        case .missingKey: return "This iPhone is missing what it needs to open the shared record. Restore from your backup, then try again."
+        case .notKeeperAnyMore: return "Another iPhone is now the one that shares this family."
+        case .needsTakeOver: return "This iPhone was restored from a backup. On Family sharing, choose to share from this iPhone again."
         }
     }
 }
@@ -859,10 +864,14 @@ struct MemberSync {
         for a in accepted { for (env, p) in a.records where !p.isDeletion { liveIn[env.recordID, default: []].insert(a.scope) } }
         let failedScopes = Set(readable).subtracting(accepted.map(\.scope))
         var todo: [(String, RecordEnvelope, RecordPayload)] = []
+        // Once after updating, people already seen at this rev are applied again (Fable D2). `seen` is left as it is:
+        // it is the rollback floor.
+        let replayPeople = !local.sharing.replayedPeople
         for a in accepted {
             for (env, p) in a.records {
                 let k = SharingState.key(a.scope, env.recordID)
-                if let seen = local.sharing.seen[k], seen.rev >= env.rev { continue }
+                if let seen = local.sharing.seen[k], seen.rev > env.rev
+                    || (seen.rev == env.rev && !(replayPeople && p.type == .person && !p.isDeletion)) { continue }
                 todo.append((k, env, p))
             }
         }
@@ -904,6 +913,7 @@ struct MemberSync {
         }
         for a in accepted { if let seq = a.seq { local.sharing.seenSeq[a.scope.rawValue] = seq } }
         for s in local.sharing.seenSeq.keys where !readable.contains(where: { $0.rawValue == s }) { local.sharing.seenSeq[s] = nil }
+        if problems == 0 && failedScopes.isEmpty { local.sharing.replayedPeople = true }
         try local.save()
         if problems > 0 { throw SyncFailure.incomplete(problems) }
         return .updated
@@ -925,12 +935,27 @@ struct MemberSync {
 // MARK: Approving suggestions
 
 enum SuggestionMerge {
+    /// D1 (Fable, change 45): a suggestion states the other last names only when the relative changed them. A phone
+    /// that updated late may hold an empty list for a person whose names it never received; sending that list would
+    /// erase the keeper's. `stored` is what this phone holds for the person, nil when the person is new here.
+    static func stating(_ payload: RecordPayload, storedOtherNames stored: [String]?) -> RecordPayload {
+        guard case .person(var d) = payload, let stored else { return payload }
+        let birth = PersonNames.birthSurname(d)
+        if PersonNames.clamp(d.otherNames ?? [], current: d.familyName, birth: birth)
+            == PersonNames.clamp(stored, current: d.familyName, birth: birth) {
+            d.otherNames = nil
+        }
+        return .person(d)
+    }
+
     /// What a contributor may change. Who sees a person or item (side, private flag, health sharing) stays as the
     /// keeper set it (CR-08).
     static func merge(_ incoming: RecordPayload, over existing: RecordPayload?) -> RecordPayload {
         switch (incoming, existing) {
         case (.person(var d), .person(let old)?):
             d.side = old.side; d.isPrivate = old.isPrivate
+            // A relative on an older build sends no other last names; that must not erase them (change 45).
+            if d.otherNames == nil { d.otherNames = old.otherNames }
             return .person(d)
         case (.person(var d), nil):
             d.isPrivate = true   // a new person stays with the keeper until the keeper places them

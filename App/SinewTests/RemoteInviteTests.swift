@@ -128,7 +128,7 @@ final class RemoteInviteTests: XCTestCase {
         XCTAssertTrue(a.revealed)
         try await poll()
         XCTAssertEqual(rec.ready.count, 1)
-        // A typing mistake is allowed once.
+        // A typing mistake does not stop the invitation.
         XCTAssertEqual(keeper.check((code! + 1) % 1_000_000, &rec), .wrong)
         // Nobody can be added before the right code is typed (C1).
         let readyHash = rec.ready[0].hash
@@ -150,14 +150,16 @@ final class RemoteInviteTests: XCTestCase {
         XCTAssertEqual(try j.open(secret: invite.secret), "Linda")
     }
 
-    func testTwoWrongCodesStopTheInvitation() async throws {
+    func testFiveWrongCodesStopTheInvitation() async throws {
         let linda = DeviceIdentity.generate()
         var a = try await ask(linda)
         try await poll()
         let code = try await advance(&a, linda)!
         try await poll()
-        XCTAssertEqual(keeper.check((code + 1) % 1_000_000, &rec), .wrong)
-        XCTAssertEqual(keeper.check((code + 2) % 1_000_000, &rec), .dead)
+        for n in 1..<RemoteInviteKeeper.maxWrongCodes {
+            XCTAssertEqual(keeper.check((code + n) % 1_000_000, &rec), .wrong)
+        }
+        XCTAssertEqual(keeper.check((code + RemoteInviteKeeper.maxWrongCodes) % 1_000_000, &rec), .dead)
         XCTAssertTrue(rec.dead)
         XCTAssertEqual(keeper.check(code, &rec), .dead, "dead stays dead (K4)")
     }

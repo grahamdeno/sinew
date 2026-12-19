@@ -12,6 +12,7 @@ struct MembersView: View {
     @State private var reclaiming = false
     @State private var deleting = false
     @State private var inviteAfterCode = false
+    @State private var offerContinueInvite = false
 
     /// The keeper's sharing ID, so the family server can be set to accept only this iPhone during testing (SR-08).
     @ViewBuilder private var sharingIDSection: some View {
@@ -20,9 +21,11 @@ struct MembersView: View {
 
     private var sharingIDContent: some View {
         Section {
-            Text(app.identity.signPub.sha256.hex).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-        } header: { Text("This iPhone's sharing ID") } footer: {
-            Text("Not secret. It lets the family server accept a new family only from this iPhone while Sinew is in testing.")
+            DisclosureGroup("Testing details") {
+                Text(app.identity.signPub.sha256.hex).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                Text("Not secret. It lets a test setup accept a new family only from this iPhone. You can ignore this.")
+                    .font(.footnote).foregroundStyle(Palette.muted)
+            }
         }
     }
 
@@ -36,27 +39,27 @@ struct MembersView: View {
                     Button(sync.isSyncing ? "Starting…" : "Start family sharing") { Task { await sync.createFamily() } }
                         .disabled(sync.isSyncing)
                 } footer: {
-                    Text("Your record is encrypted on this iPhone before it's shared. Our relay only holds locked data and can't read names, stories, photos or health details.")
+                    Text("Your record is locked on this iPhone before it's shared. The service that carries it between iPhones can't read names, stories, photos or health details.")
                 }
                 sharingIDSection
             } else if sync.needsReclaim() {
                 // Restored from a backup: taking over is a choice, because it signs out the old iPhone (CR-17).
                 Section {
-                    Button(sync.isSyncing ? "Taking over…" : "Make this iPhone the keeper") { reclaiming = true }
+                    Button(sync.isSyncing ? "Taking over…" : "Share from this iPhone") { reclaiming = true }
                         .disabled(sync.isSyncing)
                 } footer: {
-                    Text("This iPhone was restored from a backup. Making it the keeper lets you share again. Your old iPhone stops sharing, and relatives get new keys. Anything on the family server that is newer than the backup replaces the backup's copy, including changes and removals.")
+                    Text("This iPhone was restored from a backup. Sharing from this iPhone lets you invite and approve again. Your old iPhone stops sharing. Anything shared that is newer than the backup replaces the backup's copy, including changes and removals.")
                 }
             } else {
                 if let m = sync.lastMerge {
                     Section {
-                        Text("From the family server: \(m.added) added, \(m.replaced) updated, \(m.removed) removed since your backup.")
+                        Text("From the shared copy: \(m.added) added, \(m.replaced) updated, \(m.removed) removed since your backup.")
                         Button("OK") { sync.lastMerge = nil }
                     }
                 }
                 if sync.unreadableRecords > 0 {
                     Section {
-                        Button(sync.isSyncing ? "Removing…" : "Remove them from the family server", role: .destructive) {
+                        Button(sync.isSyncing ? "Removing…" : "Remove them from the shared copy", role: .destructive) {
                             Task { await sync.dropUnreadable() }
                         }
                         .disabled(sync.isSyncing)
@@ -88,10 +91,7 @@ struct MembersView: View {
                     }
                 }
                 Section {
-                    Button("Invite a relative", systemImage: "person.badge.plus") {
-                        // The recovery code must be saved before anyone else depends on this record.
-                        if app.recoveryCodeSaved { inviting = true } else { inviteAfterCode = true; savingCode = true }
-                    }
+                    Button("Invite a relative", systemImage: "person.badge.plus") { inviting = true }
                     // Changes are shared automatically; a manual retry only when something didn't go through.
                     if sync.lastError != nil || !sync.pendingRemovals.isEmpty {
                         Button(sync.isSyncing ? "Sharing…" : "Try again", systemImage: "arrow.triangle.2.circlepath") {
@@ -142,14 +142,14 @@ struct MembersView: View {
                 }
                 if sync.unopenedSuggestions > 0 {
                     Section {
-                        Text("\(sync.unopenedSuggestions) \(sync.unopenedSuggestions == 1 ? "suggestion" : "suggestions") couldn't be opened on this iPhone. They stay on the family server; ask the sender to open Sinew so it can send them again.")
+                        Text("\(sync.unopenedSuggestions) \(sync.unopenedSuggestions == 1 ? "suggestion" : "suggestions") couldn't be opened on this iPhone. They stay in the shared copy. Ask the sender to open Sinew so it can send them again.")
                             .font(.footnote).foregroundStyle(Palette.muted)
                     }
                 }
                 Section {
-                    Text("Relatives can see each other's names, how many family lines there are and who holds which line, but not the line names or anything in lines they don't hold. The family server sees only locked data, its size and when it changes.")
+                    Text("Relatives can see each other's names, how many family lines there are and who holds which line, but not the line names or anything in lines they don't hold. What passes between iPhones is locked, so nobody carrying it can read it.")
                         .font(.footnote).foregroundStyle(Palette.muted)
-                    Button("Delete the family from the server", role: .destructive) { deleting = true }
+                    Button("Stop sharing this family", role: .destructive) { deleting = true }
                 }
             }
             if let e = sync.lastError { Text(e).foregroundStyle(Palette.error) }
@@ -159,30 +159,41 @@ struct MembersView: View {
         .navigationTitle("Family sharing")
         .sheet(isPresented: $inviting) { NavigationStack { InviteView() } }
         .sheet(isPresented: $savingCode, onDismiss: {
-            // Saving the code was a step on the way to inviting, so carry on to the invitation.
-            if inviteAfterCode && app.recoveryCodeSaved { inviting = true }
-            inviteAfterCode = false
+            // Saving the code was a step on the way to inviting. If they put it off, ask before leaving the invitation.
+            if inviteAfterCode && app.recoveryCodeSaved {
+                inviting = true
+                inviteAfterCode = false
+            } else if inviteAfterCode {
+                offerContinueInvite = true
+            }
         }) {
             NavigationStack {
                 RecoveryCodeView(code: app.vault?.recoveryCode ?? "") { app.recoveryCodeSaved = true; savingCode = false }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Not now") { savingCode = false } } }
             }
         }
-        .confirmationDialog("Make this iPhone the keeper?", isPresented: $reclaiming, titleVisibility: .visible) {
-            Button("Make this iPhone the keeper") { Task { await sync.reclaimKeeper() } }
+        .confirmationDialog("Share from this iPhone?", isPresented: $reclaiming, titleVisibility: .visible) {
+            Button("Share from this iPhone") { Task { await sync.reclaimKeeper() } }
         } message: {
             Text("Your old iPhone will stop sharing with the family. Use this only if you no longer use it.")
         }
-        .sensoryFeedback(.warning, trigger: deleting) { _, shown in shown }
-        .confirmationDialog("Delete the family from the server?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Delete from the server", role: .destructive) { Task { await sync.deleteFromServer() } }
+        .confirmationDialog("Save the code later?", isPresented: $offerContinueInvite, titleVisibility: .visible) {
+            Button("Continue to the invitation") { inviteAfterCode = false; inviting = true }
+            Button("Not now", role: .cancel) { inviteAfterCode = false }
         } message: {
-            Text("Relatives stop receiving updates, and everything shared is removed from the family server. Your own record stays on this iPhone.")
+            Text("The invitation is still here. You can save the code afterwards from Settings, under Keep it safe. Without that code, a new iPhone can't open this family record.")
+        }
+        .sensoryFeedback(.warning, trigger: deleting) { _, shown in shown }
+        .confirmationDialog("Stop sharing this family?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Stop sharing", role: .destructive) { Task { await sync.deleteFromServer() } }
+        } message: {
+            Text("Relatives stop receiving updates, and the shared copy is removed. Your own record stays on this iPhone.")
         }
         .confirmationDialog("Remove \(removing?.name ?? "this relative")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let m = removing { Task { await sync.remove(memberID: m.memberID) } } }
         } message: {
-            Text("They lose access to anything new at once, and the sides they held get new keys. What they already saw may still be on their phone.")
+            Text("They lose access to anything new at once. What they already saw may still be on their phone.")
         }
     }
 }
@@ -215,10 +226,17 @@ struct InviteView: View {
     @State private var shareText: String?
     @State private var remoteID: String?
     @State private var makingLink = false
+    @State private var showAccess = false
     /// Set when the invite starts from a person's page.
+    /// Shown when this invitation is step 3 of the first-time setup.
+    var stepLabel: String? = nil
+    /// They chose to invite before saving the recovery code.
+    var remindRecovery = false
     private let presetPersonID: UUID?
 
-    init(personID: UUID? = nil) {
+    init(personID: UUID? = nil, stepLabel: String? = nil, remindRecovery: Bool = false) {
+        self.stepLabel = stepLabel
+        self.remindRecovery = remindRecovery
         presetPersonID = personID
         _personID = State(initialValue: personID)
     }
@@ -235,15 +253,24 @@ struct InviteView: View {
 
     private var chosenName: String { people.first { $0.id == personID }?.givenName ?? "" }
 
+    private var navigationTitle: String {
+        people.first { $0.id == presetPersonID }.map { "Invite \($0.givenName)" } ?? "Invite a relative"
+    }
+
     private var scopes: [Scope] {
         [.core] + app.lines.filter { shared.contains($0.id) }.map { Scope(side: $0.id) }
     }
 
     /// Written for pasting, because a sinew:// link may not be tappable in Messages (Q4).
+    /// There is no hosted web page for the link, so it is not a Universal Link.
     private func message(for invite: Invite) -> String {
         let greeting = chosenName.isEmpty ? "Here's" : "\(chosenName), here's"
+        let mine = app.keeperPersonID.flatMap { app.store.person($0)?.givenName.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let call = mine.isEmpty
+            ? "I will call you. Stay in Sinew and read me the 6 numbers on your screen."
+            : "\(mine) will call you. Stay in Sinew and read them the 6 numbers on your screen."
         return """
-        \(greeting) your invitation to our family in Sinew. Install Sinew, open it, tap Join a family, then tap Paste. (If the link below is tappable, tapping it does the same.) Then call me so we can check a code.
+        \(greeting) your invitation to our family in Sinew. Open Sinew and tap 'Yes, I have an invitation'. Press and hold this message, tap Copy, then tap Paste. \(call)
 
         \(invite.url.absoluteString)
         """
@@ -255,7 +282,7 @@ struct InviteView: View {
             if let made = await sync.makeRemoteInvite(role: role, scopes: scopes, name: chosenName, personID: personID) {
                 shareText = message(for: made)
                 remoteID = made.inviteID
-            } else { error = sync.lastError ?? "Only the keeper can invite." }
+            } else { error = sync.lastError ?? "Only the iPhone that shares the family can invite." }
             makingLink = false
         }
     }
@@ -271,41 +298,55 @@ struct InviteView: View {
 
     private var form: some View {
         Form {
+            if let stepLabel, invite == nil {
+                Section {
+                    Text(stepLabel).font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
+                    Text(navigationTitle).font(Typeface.serif(26, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                }
+                .listRowBackground(Color.clear)
+            }
+            if remindRecovery, invite == nil {
+                Section {
+                    Text("Your recovery code isn't saved yet. After this invitation, save it from Settings, under Keep it safe. Without it, a new iPhone can't open this family record.")
+                        .font(.subheadline).foregroundStyle(Palette.ink)
+                }
+            }
             if invite == nil {
-                Section {
-                    Picker("Who is this?", selection: $personID) {
-                        Text("Not in the tree yet").tag(UUID?.none)
-                        ForEach(people) { Text($0.fullName).tag(UUID?.some($0.id)) }
+                if presetPersonID == nil {
+                    Section {
+                        Picker("Who is this?", selection: $personID) {
+                            Text("Not in the tree yet").tag(UUID?.none)
+                            ForEach(people) { Text($0.fullName).tag(UUID?.some($0.id)) }
+                        }
                     }
-                } footer: { Text("Choosing them turns on their own family line below.") }
-                Section {
-                    ForEach(app.lines) { l in
-                        Toggle(l.name, isOn: Binding(get: { shared.contains(l.id) },
-                                                     set: { if autoLine == l.id { autoLine = nil }
-                                                            if $0 { shared.insert(l.id) } else { shared.remove(l.id) } }))
-                            .tint(Palette.mulberry)
+                } else {
+                    Section {
+                        Text(navigationTitle).font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                            .listRowBackground(Color.clear)
                     }
-                    Label("Your private items stay with you", systemImage: "lock.fill").foregroundStyle(Palette.muted)
-                } header: { Text("What can they see?") } footer: {
-                    Text("Everyone invited sees your immediate family. Health for your immediate family and children stays private unless you share an entry. Relatives can see how many family lines there are, but not the names or people in lines they aren't given.")
                 }
                 Section {
-                    Picker("Access", selection: $role) {
-                        Text("View only").tag(Role.viewer)
-                        Text("Can contribute").tag(Role.contributor)
+                    DisclosureGroup("Change what they can see", isExpanded: $showAccess) {
+                        ForEach(app.lines) { l in
+                            Toggle(l.name, isOn: Binding(get: { shared.contains(l.id) },
+                                                         set: { if autoLine == l.id { autoLine = nil }
+                                                                if $0 { shared.insert(l.id) } else { shared.remove(l.id) } }))
+                                .tint(Palette.mulberry)
+                        }
+                        Picker("Access", selection: $role) {
+                            Text("View only").tag(Role.viewer)
+                            Text("Can suggest").tag(Role.contributor)
+                        }
                     }
-                    .pickerStyle(.segmented)
-                .sensoryFeedback(.selection, trigger: role)
-                } footer: {
-                    if role == .contributor { Text("Anything they add waits in your Inbox until you approve it.") }
                 }
             } else if let invite {
                 Section {
                     QRCodeView(text: invite.url.absoluteString)
                         .frame(minWidth: 220, maxWidth: 300, minHeight: 220, maxHeight: 300).frame(maxWidth: .infinity).padding(.vertical)
-                    Text("They open Sinew on their iPhone, tap I have an invitation, and scan this code. It works once and expires in 24 hours.")
+                    Text("They open Sinew, tap Yes, I have an invitation, and scan this code. It works once and expires in 24 hours.")
                         .font(.subheadline).foregroundStyle(Palette.muted)
-                    Label("Key shared in person", systemImage: "person.2.wave.2").foregroundStyle(Palette.sageInk)
+                    Text("Your recovery code is in Settings, under Keep it safe.")
+                        .font(.footnote).foregroundStyle(Palette.muted)
                 }
                 Section("Waiting for them") {
                     if candidates.isEmpty { HStack { ProgressView(); Text("Watching for their request…").foregroundStyle(Palette.muted) } }
@@ -323,22 +364,22 @@ struct InviteView: View {
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
-        .navigationTitle(people.first { $0.id == presetPersonID }.map { "Invite \($0.givenName)" } ?? "Invite a relative")
+        .navigationTitle(navigationTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if invite == nil {
+                let who = chosenName.isEmpty ? "them" : chosenName
                 VStack(spacing: 8) {
-                    Button("Show code to scan here", systemImage: "qrcode") {
-                        do { invite = try sync.makeInvite(role: role, scopes: scopes) } catch { self.error = "Only the keeper can invite." }
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    // Each link is a new invitation, never the code on screen (K1).
-                    Button(makingLink ? "Making the link…" : "Send by Messages", systemImage: "message") { sendLink() }
-                        .buttonStyle(SecondaryButtonStyle())
+                    Button(makingLink ? "Making the text…" : "Text \(who)") { sendLink() }
+                        .buttonStyle(PrimaryButtonStyle())
                         .disabled(makingLink)
+                    Button(who == "them" ? "They're here" : "\(who) is here with me") {
+                        do { invite = try sync.makeInvite(role: role, scopes: scopes) } catch { self.error = "Only the iPhone that shares the family can invite." }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .background(.bar)

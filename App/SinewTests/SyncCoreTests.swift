@@ -108,6 +108,30 @@ final class SyncCoreTests: XCTestCase {
 
     // MARK: Publish and pull
 
+    /// Fable D2: a phone that dropped the other last names on an older build receives them once after updating,
+    /// without the keeper editing the person again; the replay happens only once.
+    func testPeopleReplayedOnceAfterUpdate() async throws {
+        let k = try await startFamily()
+        var named = mom; named.otherNames = ["Carter"]
+        k.local.put(.person(named))
+        try await k.keeper.sync()
+        let brother = try await admit(k, scopes: [.core, .sideA])
+        _ = try await brother.member.pull()
+        XCTAssertTrue(brother.local.sharing.replayedPeople)
+
+        // As an older build left it: the field dropped, the marker not yet set.
+        var dropped = named; dropped.otherNames = nil
+        brother.local.put(.person(dropped))
+        brother.local.sharing.replayedPeople = false
+        _ = try await brother.member.pull()
+        XCTAssertEqual(brother.local.person(mom.id)?.otherNames, ["Carter"])
+        XCTAssertTrue(brother.local.sharing.replayedPeople)
+
+        brother.local.put(.person(dropped))
+        _ = try await brother.member.pull()
+        XCTAssertNil(brother.local.person(mom.id)?.otherNames)
+    }
+
     func testPublishThenPullShowsOnlyGrantedLines() async throws {
         let k = try await startFamily()
         let brother = try await admit(k, scopes: [.core, .sideA])
@@ -635,7 +659,7 @@ final class SyncCoreTests: XCTestCase {
         XCTAssertEqual(server.inbox.count, 2, "The unopened one stays; the refused one is removed")
     }
 
-    func testApprovedSuggestionKeepsTheKeepersAudience() {
+    func testApprovedSuggestionKeepsTheKeepersAudience() async {
         var change = mom
         change.side = .core
         change.isPrivate = false
@@ -648,7 +672,7 @@ final class SyncCoreTests: XCTestCase {
         XCTAssertEqual(c.sharing, .keeperOnly)
     }
 
-    func testStateDecodesWithMissingFields() throws {
+    func testStateDecodesWithMissingFields() async throws {
         let s = try WireJSON.decode(SharingState.self, Data(#"{"wasMember":true}"#.utf8))
         XCTAssertTrue(s.wasMember)
         XCTAssertTrue(s.published.isEmpty)

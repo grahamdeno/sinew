@@ -51,7 +51,8 @@ private extension View {
 /// The family tree, drawn: portraits in boxes joined by lines, centred on one person. Grandparents and parents sit
 /// above, brothers and sisters to the left, partners to the right, children below grouped by their other parent.
 /// Every missing relative is an empty dashed box: tap it, type a name, and the person is added already linked.
-/// Tap anyone to centre the tree on them. Pinch to zoom (zoom steps are accessibility actions); drag to move around.
+/// Tap anyone to open their page. Center the tree from their page, or press and hold their box.
+/// Pinch to zoom (zoom steps are accessibility actions); drag to move around.
 struct FamilyCanvas: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -97,6 +98,10 @@ struct FamilyCanvas: View {
         return p.side != lineFilter && p.side != .core
     }
 
+    /// Until the first parent is added, one box asks for a mother and the other empty boxes stay quiet.
+    private var quietBoxes: Bool {
+        app.isKeeper && graph.parents(of: rootID).isEmpty && people.contains { $0.id == rootID }
+    }
     private var isRootFocus: Bool { (focus?.id ?? rootID) == rootID }
     private var you: Bool { isRootFocus && app.isKeeper }
 
@@ -200,19 +205,24 @@ struct FamilyCanvas: View {
         let w = compact ? narrow : wide
         switch n.kind {
         case .person(let p, let note):
-            PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id]) { tapped(p.id) }
+            PersonBox(person: p, compact: compact, width: w, note: note, portrait: portraits[p.id],
+                      hint: "Opens their page") { onOpen(p.id) }
                 .zoomSource(p.id, in: zoomNamespace)
                 .opacity(faded(p) ? 0.35 : 1)
                 .accessibilityValue(faded(p) ? "Outside the chosen family line" : "")
                 .modifier(SpringIn(active: fresh.contains(p.id) && !reduceMotion))
-                .contextMenu { Button("Open \(p.givenName)'s page", systemImage: "person.text.rectangle") { onOpen(p.id) } }
-                .accessibilityAction(named: "Open their page") { onOpen(p.id) }
+                .contextMenu {
+                    Button("Center the tree on \(p.givenName)", systemImage: "scope") { centerOn(p.id) }
+                }
+                .accessibilityAction(named: "Center the tree on them") { centerOn(p.id) }
                 .treeNode(n.key)
         case .unnamed(let p):
             EmptyBox(title: "Add parent's name", detail: "", compact: compact, width: w) { onName(p) }
                 .treeNode(n.key)
         case .slot(let s):
-            EmptyBox(title: s.title, detail: s.detail, compact: compact, width: w) { onAdd(s) }
+            EmptyBox(title: s.title, detail: "", compact: compact, width: w,
+                     emphasized: s.title == "Add your mother",
+                     quiet: quietBoxes && s.title != "Add your mother") { onAdd(s) }
                 .treeNode(n.key)
         }
     }
@@ -221,6 +231,19 @@ struct FamilyCanvas: View {
 
     private var topBar: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let lineFilter {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { self.lineFilter = nil }
+                } label: {
+                    Text("Showing \(app.lineName(lineFilter)) — Show everyone")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 12).frame(minHeight: 44)
+                        .background(Palette.goldTint, in: Capsule())
+                        .overlay(Capsule().stroke(Palette.goldInk, lineWidth: 1.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Showing \(app.lineName(lineFilter)). Show everyone")
+            }
             if !isRootFocus {
                 Button { focusID = rootID } label: {
                     Label(app.isKeeper ? "Back to you" : "Back to the start", systemImage: "arrow.uturn.backward")
@@ -232,7 +255,7 @@ struct FamilyCanvas: View {
                 .buttonStyle(.plain)
             } else if app.canEdit && people.count < 4 {
                 // A first-week hint only; once the tree has a few people it gets out of the way.
-                Text("Tap a dashed box to add family. Tap anyone to move to them, tap again to open.")
+                Text("Tap a dashed box to add someone. Tap a person to open their page.")
                     .font(.caption).foregroundStyle(Palette.ink)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Palette.card.opacity(0.95), in: Capsule())
@@ -282,7 +305,7 @@ struct FamilyCanvas: View {
 
     /// One control on the tree: put the person in the middle back in the middle, at normal size.
     private var centreButton: some View {
-        zoomButton("scope", "Centre on \(focus?.givenName ?? "them")") { zoom = 1; centre(animated: true) }
+        zoomButton("scope", "Center on \(focus?.givenName ?? "them")") { zoom = 1; centre(animated: true) }
             .background(Palette.card, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).stroke(Palette.divider))
             .padding(Space.m)
@@ -297,7 +320,7 @@ struct FamilyCanvas: View {
         .accessibilityLabel(label)
     }
 
-    private func tapped(_ id: UUID) {
+    private func centerOn(_ id: UUID) {
         if reduceMotion { focusID = id } else { withAnimation(.easeInOut(duration: 0.3)) { focusID = id } }
     }
 
@@ -423,7 +446,7 @@ struct FamilyCanvas: View {
         // Brothers and sisters, oldest first, then an empty box.
         let sibs = graph.siblings(of: focus.id).sorted { (person($0)?.birthYear ?? 9999) < (person($1)?.birthYear ?? 9999) }
         l.siblings = sibs.compactMap { id in
-            person(id).map { TreeNode(key: key(id), kind: .person($0, note: graph.isHalfSibling(focus.id, id) ? "Half-sibling" : nil)) }
+            person(id).map { TreeNode(key: key(id), kind: .person($0, note: graph.isHalfSibling(focus.id, id) ? "Half brother or sister" : nil)) }
         }
         if app.canEdit {
             l.siblings.insert(TreeNode(key: "s:sibling", kind: .slot(slot(.sibling, of: focus, title: "Add brother or sister", detail: ""))), at: 0)
@@ -531,11 +554,8 @@ struct FamilyCanvas: View {
             let p = builder.rootParentPlacements()[index]
             o.side = p.side; o.isPrivate = p.isPrivate; o.newLine = p.newLine
         }
-        let detail: String
-        if o.isPrivate { detail = "Only you see them" }
-        else if let n = o.newLine, n.id == o.side { detail = n.name }
-        else { detail = o.side == .core ? "" : app.lineName(o.side) }
-        return TreeSlot(anchor: child, relation: .parent, options: o, title: "Add parent", detail: detail)
+        let title = (isKeeperChild && existing.isEmpty && index == 0) ? "Add your mother" : "Add parent"
+        return TreeSlot(anchor: child, relation: .parent, options: o, title: title, detail: "")
     }
 }
 
@@ -553,7 +573,7 @@ struct PersonBox: View {
     var note: String? = nil
     /// The attachment of the person's first photo, shown as their portrait.
     var portrait: UUID? = nil
-    var hint = "Shows the tree around them"
+    var hint = "Opens their page"
     var action: (() -> Void)?
 
     var body: some View {
@@ -585,6 +605,11 @@ struct PersonBox: View {
                 .lineLimit(2).multilineTextAlignment(.center)
             if !person.familyName.isEmpty && label == nil {
                 Text(person.familyName).font(.caption2).foregroundStyle(Palette.muted).lineLimit(2)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+            // Only when it differs from the current last name (change 43).
+            if label == nil, let born = PersonNames.bornAs(person) {
+                Text("born \(born)").font(.caption2).foregroundStyle(Palette.muted).lineLimit(2)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
             if let years = years { Text(years).font(.caption2).foregroundStyle(Palette.muted) }
@@ -621,7 +646,7 @@ struct PersonBox: View {
     }
 
     private var accessibilityText: String {
-        let name = [label == nil ? nil : "You", [person.givenName, person.familyName].filter { !$0.isEmpty }.joined(separator: " ")]
+        let name = [label == nil ? nil : "You", PersonNames.described(person)]
             .compactMap { $0 }.joined(separator: ", ")
         return [name, years, note, person.side.isLine ? app.lineName(person.side) : nil]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
@@ -634,25 +659,28 @@ struct EmptyBox: View {
     let detail: String
     var compact = false
     var width: CGFloat = 108
+    var emphasized = false
+    var quiet = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(Palette.mulberryInk).accessibilityHidden(true)
-                Text(title).font(.caption.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
+                Image(systemName: "plus.circle.fill").font(emphasized ? .largeTitle : .title3).foregroundStyle(Palette.mulberryInk).accessibilityHidden(true)
+                Text(title).font(emphasized ? .subheadline.weight(.semibold) : .caption.weight(.semibold)).foregroundStyle(Palette.mulberryInk)
                     .multilineTextAlignment(.center).lineLimit(3)
                 if !detail.isEmpty { Text(detail).font(.caption2).foregroundStyle(Palette.muted).multilineTextAlignment(.center) }
             }
-            .frame(width: width)
-            .frame(minHeight: min(width, 120))
+            .frame(width: emphasized ? width + 16 : width)
+            .frame(minHeight: emphasized ? 140 : min(width, 120))
             .padding(6)
-            .background(Palette.plumTint.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Palette.plumTint.opacity(quiet ? 0.25 : 0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Palette.mulberryInk, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                .stroke(Palette.mulberryInk.opacity(quiet ? 0.35 : 1), style: StrokeStyle(lineWidth: emphasized ? 2.5 : 1.5, dash: [5, 4])))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(quiet ? 0.45 : 1)
         .accessibilityLabel(detail.isEmpty ? title : "\(title), \(detail)")
     }
 }
