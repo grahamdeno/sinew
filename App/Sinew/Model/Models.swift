@@ -94,7 +94,7 @@ final class Person {
         switch (birthYear, deathYear, isLiving) {
         case let (b?, d?, _): return "\(approx)\(b)–\(d)"
         case let (b?, nil, true): return "b. \(approx)\(b)"
-        case let (b?, nil, false): return "\(approx)\(b)–?"
+        case let (b?, nil, false): return "Born \(approx)\(b)"
         case let (nil, d?, _): return "d. \(approx)\(d)"
         default: return isLiving ? "" : "Deceased"
         }

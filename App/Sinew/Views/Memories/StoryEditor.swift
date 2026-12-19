@@ -8,7 +8,7 @@ struct StoryEditor: View {
     @StateObject private var recorder = AudioRecorder()
     @State private var draft: StoryData
     @State private var mode: StoryKind
-    @State private var promptIndex = Int.random(in: 0..<StoryPrompts.all.count)
+    @State private var promptIndex: Int
     @State private var note = ""
     @State private var confirmDelete = false
     @State private var confirmRerecord = false
@@ -19,6 +19,8 @@ struct StoryEditor: View {
     init(about people: [UUID]) {
         _draft = State(initialValue: StoryData(personIDs: people))
         _mode = State(initialValue: .voice)
+        let day = Calendar.current.ordinality(of: .day, in: .era, for: .now) ?? 0
+        _promptIndex = State(initialValue: day % max(StoryPrompts.all.count, 1))
         isNew = true
         originalAudio = nil
     }
@@ -26,11 +28,61 @@ struct StoryEditor: View {
     init(original: StoryData) {
         _draft = State(initialValue: original)
         _mode = State(initialValue: original.kind)
+        _promptIndex = State(initialValue: 0)
         isNew = false
         originalAudio = original.audioID
     }
 
     var body: some View {
+        if isNew { newStory } else { editForm }
+    }
+
+    private var newStory: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(StoryPrompts.all[promptIndex].0)
+                .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+            Text(StoryPrompts.all[promptIndex].1).foregroundStyle(Palette.muted)
+            Button("A different idea") { promptIndex = (promptIndex + 1) % StoryPrompts.all.count }
+                .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+            if mode == .written {
+                TextField("Write it the way they'd tell it", text: $draft.body, axis: .vertical).lineLimit(6...16)
+                Button("Speak it instead") { mode = .voice }.font(.subheadline).foregroundStyle(Palette.muted)
+            } else if draft.audioID != nil && !recorder.isRecording {
+                Label("Recorded, \(Int(draft.durationSeconds)) seconds", systemImage: "waveform").foregroundStyle(Palette.sageInk)
+                DisclosureGroup("Add details") { detailFields }
+            } else {
+                Spacer()
+                recordButton
+                Button("Write it instead") { mode = .written }
+                    .font(.subheadline).foregroundStyle(Palette.muted)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            if recorder.permissionDenied {
+                Text("Sinew needs the microphone to record. You can allow it in Settings.").foregroundStyle(Palette.error)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .screenBackground()
+        .navigationTitle("New story")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { recorder.cancel(); discardUnsavedRecording(); dismiss() }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if mode == .written || draft.audioID != nil {
+                Button(app.role == .contributor ? "Suggest" : "Save") { Task { await save() } }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!canSave)
+                    .padding()
+                    .background(.bar)
+            }
+        }
+    }
+
+    private var editForm: some View {
         Form {
             if isNew {
                 Picker("How", selection: $mode) {
@@ -45,8 +97,8 @@ struct StoryEditor: View {
                         Text(StoryPrompts.all[promptIndex].0).font(Typeface.serif(20, relativeTo: .title3)).foregroundStyle(Palette.plumNoir)
                         Text(StoryPrompts.all[promptIndex].1).font(.subheadline).foregroundStyle(Palette.muted)
                     }
-                    Button("Another prompt", systemImage: "shuffle") { promptIndex = (promptIndex + 1) % StoryPrompts.all.count }
-                } header: { Text("Today's prompt") }
+                    Button("A different idea", systemImage: "shuffle") { promptIndex = (promptIndex + 1) % StoryPrompts.all.count }
+                } header: { Text("Story idea") }
             }
             if mode == .voice {
                 // The recording comes first; the record button itself sits at the bottom, under the thumb.
@@ -62,7 +114,7 @@ struct StoryEditor: View {
                             .accessibilityLabel(recorder.isRecording ? "Recording, \(Int(recorder.elapsed)) seconds" : "Not recording yet")
                         if recorder.isRecording { ProgressView(value: Double(recorder.level)).tint(Palette.antiqueGold) }
                     }
-                } footer: { Text("Recorded and sealed on this iPhone.") }
+                } footer: { Text("Recorded on this iPhone and kept locked here.") }
                 if recorder.permissionDenied {
                     Text("Sinew needs microphone access to record. You can turn it on in Settings.").foregroundStyle(Palette.error)
                 }
@@ -87,7 +139,9 @@ struct StoryEditor: View {
                 AudienceLabel(scope: app.store.policy.scope(for: .story(draft)), reason: app.store.policy.privateReason(for: draft.personIDs))
             }
             if app.role == .contributor {
-                Section { TextField("Note for the keeper (optional)", text: $note) }
+                Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
+                    Text("This waits until \(app.approverPhrase) approves it.")
+                }
             }
             if !isNew && app.canEdit {
                 Section { Button("Delete story", role: .destructive) { confirmDelete = true } }
@@ -144,11 +198,8 @@ struct StoryEditor: View {
     private func save() async {
         if recorder.isRecording, case let (id, d)? = recorder.stop() { draft.audioID = id; draft.durationSeconds = d }
         draft.kind = draft.audioID != nil ? .voice : .written
-        // A written story left without a teller was most likely written by whoever holds the phone. A recording is
-        // never credited automatically: the voice may be a grandparent's.
-        if isNew, draft.kind == .written, draft.author.isEmpty, let me = app.keeperPersonID, let p = app.store.person(me) {
-            draft.author = p.givenName
-        }
+        // Left blank on purpose. A written story is not credited to whoever holds the phone, same as a recording,
+        // because the words may be someone else's.
         if draft.title.isEmpty && isNew { draft.title = StoryPrompts.all[promptIndex].0 }
         if await app.commit(.story(draft), note: note) {
             // The keeper's saved story now points at the new recording, so the old one can go.
@@ -167,7 +218,7 @@ struct StoryEditor: View {
     private var showRecordButton: Bool { mode == .voice && (draft.audioID == nil || recorder.isRecording) }
 
     @ViewBuilder private var detailFields: some View {
-        TextField("Title (the prompt if left empty)", text: $draft.title)
+        TextField("Title (the story idea if left empty)", text: $draft.title)
         TextField("Told or written by", text: $draft.author)
         TextField("When, for example 1960s", text: $draft.periodLabel)
     }

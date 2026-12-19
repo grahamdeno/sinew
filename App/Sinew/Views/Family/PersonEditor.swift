@@ -17,6 +17,8 @@ struct PersonEditor: View {
     @State private var confirmDelete = false
     @State private var loaded = false
     @State private var otherNames: [NameEntry] = []
+    /// New relatives are not saved as living until this is answered. Editing keeps the answer already on the record.
+    @State private var livingAnswered = false
 
     /// One row of "Other last names"; identified so deleting a row never edits the wrong one.
     struct NameEntry: Identifiable { let id = UUID(); var text = "" }
@@ -49,7 +51,11 @@ struct PersonEditor: View {
                 Text("Everyone who can see this person sees these names.")
             }
             Section("Life") {
-                Toggle("Living", isOn: $draft.isLiving)
+                if original == nil {
+                    LivingChoice(name: draft.givenName, answered: $livingAnswered, isLiving: $draft.isLiving)
+                } else {
+                    Toggle("Still living", isOn: $draft.isLiving)
+                }
                 TextField("Birth year", text: $birthYear).keyboardType(.numberPad)
                 if !draft.isLiving { TextField("Year of death", text: $deathYear).keyboardType(.numberPad) }
                 Toggle("Dates are approximate", isOn: $draft.datesApproximate)
@@ -80,8 +86,8 @@ struct PersonEditor: View {
             }
             Section("Notes") { TextField("A line about them", text: $draft.notes, axis: .vertical).lineLimit(3...8) }
             if app.role == .contributor {
-                Section { TextField("Note for the keeper (optional)", text: $note) } footer: {
-                    Text("Your change waits in the keeper's inbox until they approve it.")
+                Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
+                    Text("Your change waits until \(app.approverPhrase) approves it.")
                 }
             }
             if original != nil && app.canEdit {
@@ -96,7 +102,9 @@ struct PersonEditor: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         }
         .bottomAction(app.role == .contributor ? "Suggest" : "Save",
-                      disabled: draft.givenName.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } }
+                      disabled: draft.givenName.trimmingCharacters(in: .whitespaces).isEmpty || (original == nil && !livingAnswered)) {
+            Task { await save() }
+        }
         .sensoryFeedback(.warning, trigger: confirmDelete) { _, shown in shown }
         .confirmationDialog("Remove this person?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await remove() } }

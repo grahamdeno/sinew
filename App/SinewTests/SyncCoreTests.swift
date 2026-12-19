@@ -659,7 +659,7 @@ final class SyncCoreTests: XCTestCase {
         XCTAssertEqual(server.inbox.count, 2, "The unopened one stays; the refused one is removed")
     }
 
-    func testApprovedSuggestionKeepsTheKeepersAudience() {
+    func testApprovedSuggestionKeepsTheKeepersAudience() async {
         var change = mom
         change.side = .core
         change.isPrivate = false
@@ -672,7 +672,7 @@ final class SyncCoreTests: XCTestCase {
         XCTAssertEqual(c.sharing, .keeperOnly)
     }
 
-    func testStateDecodesWithMissingFields() throws {
+    func testStateDecodesWithMissingFields() async throws {
         let s = try WireJSON.decode(SharingState.self, Data(#"{"wasMember":true}"#.utf8))
         XCTAssertTrue(s.wasMember)
         XCTAssertTrue(s.published.isEmpty)

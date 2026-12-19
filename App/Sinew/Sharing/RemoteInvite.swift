@@ -180,7 +180,7 @@ struct RemoteInviteKeeper {
             let body = Data(item.body.utf8)
             let hash = body.sha256.hex
             if let known = rec.numbers[String(item.n)] {
-                if known != hash { rec.kill("A request changed on the family server, so this invitation was stopped."); break }
+                if known != hash { rec.kill("A request changed while it was being sent, so this invitation was stopped."); break }
                 continue
             }
             if rec.requests[hash] != nil { continue }   // the same bytes again under another number: the first stands
@@ -205,7 +205,7 @@ struct RemoteInviteKeeper {
                 try await relay.putKeeperNonce(request.answer, inviteID: invite.inviteID, n: request.n)
             } catch let e as RelayError where e.isConflict {
                 // The relay holds a different answer for this request. This phone never made one (K2).
-                rec.kill("The family server's copy of this invitation doesn't match, so it was stopped.")
+                rec.kill("This invitation didn't match what this iPhone sent, so it was stopped.")
                 try save(rec)
                 return
             }
@@ -233,8 +233,11 @@ struct RemoteInviteKeeper {
                               joinerSignPub: j.signPub, joinerAgreePub: j.agreePub, keeperNonce: request.keeperNonce, nonceJ: nonceJ))
     }
 
-    /// Compares the typed code with every request whose reveal matched (K5a). One retry for a typing mistake;
-    /// a second wrong code, or a code that matches two requests, stops the invitation.
+    /// How many mistyped codes are allowed before the invitation stops. This phone counts them. The relay does not.
+    static let maxWrongCodes = 5
+
+    /// Compares the typed code with every request whose reveal matched (K5a). A few typing mistakes are allowed;
+    /// more than that, or a code that matches two requests, stops the invitation.
     func check(_ typed: Int, _ rec: inout RemoteInviteRecord) -> CodeResult {
         guard !rec.dead, !rec.added, let invite = rec.invite else { return .dead }
         if rec.isExpired { rec.kill("This invitation expired after 24 hours."); return .dead }
@@ -242,7 +245,10 @@ struct RemoteInviteKeeper {
         if matches.count == 1 { rec.checkedHash = matches[0].hash; return .match(hash: matches[0].hash) }
         if matches.count > 1 { rec.kill("The code matched more than one phone, so this invitation was stopped."); return .dead }
         rec.wrongTries += 1
-        if rec.wrongTries >= 2 { rec.kill("The code didn't match twice, so this invitation was stopped."); return .dead }
+        if rec.wrongTries >= Self.maxWrongCodes {
+            rec.kill("The code didn't match \(Self.maxWrongCodes) times, so this invitation was stopped.")
+            return .dead
+        }
         return .wrong
     }
 

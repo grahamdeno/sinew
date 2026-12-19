@@ -38,7 +38,7 @@ struct InboxView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                ScreenTitle(text: "Inbox")
+                ScreenTitle(text: app.isKeeper ? "Inbox" : "Waiting")
                 if app.isKeeper {
                     Text("Nothing joins the family record until you approve it.").font(.subheadline).foregroundStyle(Palette.muted)
                     if app.link == nil {
@@ -65,15 +65,23 @@ struct InboxView: View {
                         SuggestionCard(item: item, onDecline: { decline(item) }, onApproved: { batchApproved += 1 })
                     }
                 } else {
-                    Text("What you've suggested to the keeper.").font(.subheadline).foregroundStyle(Palette.muted)
-                    if sent.isEmpty { EmptyStateView(symbol: "paperplane", title: "Nothing sent yet", message: "Add a story, photo or detail and it comes here until the keeper approves it.") }
+                    Text("What you've suggested. \(app.approverPhrase == "the person who invited you" ? "The person who invited you" : app.approverPhrase) approves each one before it joins the record.")
+                        .font(.subheadline).foregroundStyle(Palette.muted)
+                    if sent.isEmpty { EmptyStateView(symbol: "paperplane", title: "Nothing waiting", message: app.canEdit ? "A story or photo you suggest shows here until it's added." : "Nothing is waiting.") }
                     ForEach(sent) { item in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack { Tag(text: item.payload?.kindLabel ?? "Item", kind: .plum); Spacer(); Text(item.createdAt, style: .relative).font(.caption).foregroundStyle(Palette.muted) }
                             Text(item.payload?.summary ?? "").font(.headline).foregroundStyle(Palette.ink)
-                            Text("Sent to the keeper").font(.caption).foregroundStyle(Palette.muted)
+                            Text(item.status == .approved ? "Added" : "\(app.approverPhrase.capitalizedFirst) hasn't added this yet")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(item.status == .approved ? Palette.sageInk : Palette.goldInk)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .cardStyle()
+                    }
+                    if !sent.isEmpty {
+                        Text("\(app.approverPhrase.capitalizedFirst) hasn't added this yet.")
+                            .font(.footnote).foregroundStyle(Palette.muted)
                     }
                 }
                 if let e = sync.lastError { Text(e).font(.footnote).foregroundStyle(Palette.error) }
@@ -82,6 +90,7 @@ struct InboxView: View {
         }
         .screenBackground()
         .refreshable { await app.refreshSharing() }
+        .task { if !app.isKeeper { sync.reconcileOutgoingSuggestions() } }
         .sensoryFeedback(.success, trigger: batchApproved)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let item = pendingDecline {
@@ -167,14 +176,19 @@ struct SuggestionCard: View {
                 }
             }
             if !item.note.isEmpty { Text("“\(item.note)”").font(.subheadline).italic().foregroundStyle(Palette.muted) }
-            HStack(spacing: 10) {
-                Button("Decline") {
-                    if let onDecline { onDecline() } else { Task { await sync.decline(item) } }
-                }.buttonStyle(SecondaryButtonStyle())
-                if item.payload.map({ !$0.isDeletion }) == true { Button("Edit") { editing = true }.buttonStyle(SecondaryButtonStyle()) }
-                Button("Approve") { Task { if await sync.approve(item) == nil { onApproved?() } } }.buttonStyle(GoldButtonStyle())
+            Button("Approve") { Task { if await sync.approve(item) == nil { onApproved?() } } }
+                .buttonStyle(GoldButtonStyle())
+                .disabled(sync.isSyncing)
+            Button("Decline") {
+                if let onDecline { onDecline() } else { Task { await sync.decline(item) } }
             }
+            .font(.subheadline).foregroundStyle(Palette.muted)
+            .frame(minHeight: 44)
             .disabled(sync.isSyncing)
+            if let payload = item.payload, !payload.isDeletion {
+                NavigationLink("Details") { SuggestionEditView(item: item, payload: payload) }
+                    .font(.subheadline)
+            }
         }
         .cardStyle()
         .sheet(isPresented: $editing) {

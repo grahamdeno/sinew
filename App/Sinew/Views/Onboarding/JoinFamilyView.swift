@@ -10,7 +10,13 @@ struct JoinFamilyView: View {
     @State private var invite: Invite?
     @State private var name = ""
     @State private var scanning = false
+    @State private var cameraDenied = false
     @State private var error: String?
+
+    private var hostPhrase: String {
+        let found = (invite ?? prefilled)?.hostName
+        return (found?.isEmpty == false) ? found! : "the person who invited you"
+    }
 
     var body: some View {
         Form {
@@ -20,27 +26,46 @@ struct JoinFamilyView: View {
                     Text(invite.role == .contributor ? "You'll be able to view and suggest additions." : "You'll be able to view the family record.")
                         .font(.subheadline).foregroundStyle(Palette.muted)
                     if invite.remote {
-                        Text("After you ask, call the keeper. Your screen will show a six-digit code to read out.")
+                        Text("After you ask to join, stay on the next screen and read \(hostPhrase) the 6 numbers.")
                             .font(.subheadline).foregroundStyle(Palette.muted)
                     }
                 }
                 Section {
                     TextField("Your name", text: $name).textContentType(.name)
                 } header: { Text("How the family will see you") }
-                footer: { Text("Your name is sealed before it leaves this iPhone.") }
+                footer: { Text(hostPhrase == "the person who invited you" ? "Only the family organizer can read this." : "Only \(hostPhrase) can read this.") }
             } else {
                 Section {
-                    Button { scanning = true } label: { Label("Scan the keeper's code", systemImage: "qrcode.viewfinder") }
-                    // An invitation sent by Messages: the whole message can be copied and pasted here (change 40).
-                    PasteButton(payloadType: String.self) { strings in
-                        Task { @MainActor in
-                            if let i = strings.lazy.compactMap({ Invite(pasted: $0) }).first { invite = i; error = nil }
-                            else { error = "That isn't a Sinew invitation. Copy the whole message the keeper sent." }
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Paste the invitation message")
+                            .font(.headline).foregroundStyle(Palette.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Press and hold the message in Messages, tap Copy, then come back here and tap Paste.")
+                            .font(.subheadline).foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        PasteButton(payloadType: String.self) { strings in
+                            Task { @MainActor in
+                                if let i = strings.lazy.compactMap({ Invite(pasted: $0) }).first { invite = i; error = nil; cameraDenied = false }
+                                else { error = "That isn't a Sinew invitation. Copy the whole message and try again." }
+                            }
                         }
+                        .labelStyle(.titleAndIcon)
+                        .buttonStyle(.borderedProminent)
+                        .tint(Palette.mulberry)
+                        .controlSize(.large)
                     }
-                    .labelStyle(.titleAndIcon)
+                    Button("Scan a code on their iPhone") { startScan() }
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
                 } footer: {
-                    Text("In the same room: scan the code on the keeper's iPhone. Sent by Messages: copy the whole message, then tap Paste.")
+                    Text("Paste the message they texted you, or scan the code on their iPhone.")
+                }
+                if cameraDenied {
+                    Section {
+                        Text("Sinew can't use the camera. Allow it in Settings, or paste the invitation message instead.")
+                            .foregroundStyle(Palette.error)
+                        Button("Open Settings") { openSettings() }
+                    }
                 }
             }
             if !SyncEngine.isAvailable {
@@ -50,7 +75,7 @@ struct JoinFamilyView: View {
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
-        .navigationTitle("Join a family")
+        .navigationTitle("I have an invitation")
         .safeAreaInset(edge: .bottom) {
             if invite ?? prefilled != nil {
                 Button(sync.isSyncing ? "Sending…" : "Ask to join") { Task { await join() } }
@@ -60,12 +85,42 @@ struct JoinFamilyView: View {
             }
         }
         .sheet(isPresented: $scanning) {
-            QRScannerView { code in
-                scanning = false
-                if let url = URL(string: code), let i = Invite(url: url) { invite = i } else { error = "That code isn't a Sinew invitation." }
+            NavigationStack {
+                QRScannerView { code in
+                    scanning = false
+                    if let url = URL(string: code), let i = Invite(url: url) { invite = i; cameraDenied = false }
+                    else { error = "That code isn't a Sinew invitation." }
+                } onUnavailable: {
+                    scanning = false
+                    cameraDenied = true
+                }
+                .ignoresSafeArea()
+                .navigationTitle("Scan their code")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } } }
             }
-            .ignoresSafeArea()
         }
+    }
+
+    private func startScan() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .denied, .restricted:
+            cameraDenied = true
+            error = nil
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { allowed in
+                Task { @MainActor in
+                    if allowed { scanning = true } else { cameraDenied = true }
+                }
+            }
+        default:
+            scanning = true
+        }
+    }
+
+    private func openSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
     }
 
     private func join() async {
@@ -86,36 +141,54 @@ struct JoinWaitingView: View {
         VStack(spacing: 18) {
             Spacer()
             ProgressView().tint(Palette.mulberryInk)
-            Text("Waiting for the keeper").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
-            Text("The keeper's iPhone shows your name. Once they tap Add, the family record appears here.")
-                .multilineTextAlignment(.center).foregroundStyle(Palette.muted)
             if let attempt = sync.joining {
-                // Joined by link: read the code to the keeper, who types it (change 40, J3).
+                // Joined by link: read the code aloud. The other person types it (change 40, J3).
                 if !attempt.failed.isEmpty {
+                    Text("Read these 6 numbers to \(app.approverPhrase)")
+                        .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                        .multilineTextAlignment(.center)
                     Text(attempt.failed).foregroundStyle(Palette.error).multilineTextAlignment(.center)
                 } else if let code = sync.joinCode {
-                    Text("Read this code to the keeper on a call").font(.headline).foregroundStyle(Palette.plumNoir)
+                    Text("Read these 6 numbers to \(app.approverPhrase)")
+                        .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                        .multilineTextAlignment(.center)
+                    Text("Stay on this screen. Once they add you, the family record appears here.")
+                        .multilineTextAlignment(.center).foregroundStyle(Palette.muted)
                     Text(code).font(.system(size: 44, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.plumNoir)
-                        .accessibilityLabel(code.filter(\.isNumber).map { String($0) }.joined(separator: " "))
-                    Text("If the keeper says it doesn't match, tap Cancel request below.")
-                        .font(.footnote).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+                        .accessibilityLabel("The 6 numbers. \(code.filter(\.isNumber).map { String($0) }.joined(separator: " "))")
                 } else {
-                    Text("Waiting for the keeper's iPhone to answer…").foregroundStyle(Palette.muted)
+                    Text("Stay on this screen")
+                        .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                        .multilineTextAlignment(.center)
+                    Text("The 6 numbers will appear here in a moment.")
+                        .foregroundStyle(Palette.muted).multilineTextAlignment(.center)
                 }
             } else if let code = sync.safetyCode() {
-                Text("Their screen should show \(code)").font(.headline).foregroundStyle(Palette.plumNoir)
+                Text("Show this number to \(app.approverPhrase)")
+                    .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                    .multilineTextAlignment(.center)
+                Text(code).font(.system(size: 44, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.plumNoir)
+                    .accessibilityLabel("The number. \(code.filter(\.isNumber).map { String($0) }.joined(separator: " "))")
+                Text("Their screen should match.")
+                    .multilineTextAlignment(.center).foregroundStyle(Palette.muted)
+            } else {
+                Text("Stay on this screen")
+                    .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                    .multilineTextAlignment(.center)
+                Text("Once they add you, the family record appears here.")
+                    .multilineTextAlignment(.center).foregroundStyle(Palette.muted)
             }
             if let e = sync.lastError { Text(e).foregroundStyle(Palette.error).multilineTextAlignment(.center) }
-            Button("Check now") { Task { await app.refreshSharing() } }.buttonStyle(SecondaryButtonStyle()).padding(.horizontal, 60)
-            Button("Cancel request", role: .destructive) { confirmCancel = true }.font(.subheadline)
-                .frame(minHeight: 44)
             Spacer()
+            Button("Stop waiting") { confirmCancel = true }
+                .font(.subheadline).foregroundStyle(Palette.muted)
+                .frame(minHeight: 44)
         }
         .padding(24)
-        .confirmationDialog("Cancel your request to join?", isPresented: $confirmCancel, titleVisibility: .visible) {
-            Button("Cancel request", role: .destructive) { app.eraseAll() }
+        .confirmationDialog("Stop waiting to join?", isPresented: $confirmCancel, titleVisibility: .visible) {
+            Button("Stop waiting", role: .destructive) { app.eraseAll() }
             Button("Keep waiting", role: .cancel) {}
-        } message: { Text("You can ask the keeper for a new code later.") }
+        } message: { Text("You can ask \(app.approverPhrase) for a new invitation later.") }
         .task {
             while !Task.isCancelled && app.isWaitingToJoin {
                 if sync.joining != nil { await sync.advanceRemoteJoin() }

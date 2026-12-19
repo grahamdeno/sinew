@@ -72,7 +72,7 @@ enum RelationshipQualifier: String, Codable, CaseIterable, Identifiable {
     case biological, adoptive, step, foster
     var id: String { rawValue }
     /// Shown to people; the stored raw value stays "biological".
-    var label: String { self == .biological ? "Birth" : rawValue.capitalized }
+    var label: String { self == .biological ? "Biological" : rawValue.capitalized }
     /// Only biological links count toward family health patterns.
     var countsForHealth: Bool { self == .biological }
 }
@@ -152,9 +152,18 @@ enum HealthSharing: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .automatic: return "Automatic"
+        case .automatic: return "Usual rule"
         case .shared: return "Share with family"
         case .keeperOnly: return "Only me"
+        }
+    }
+
+    /// Plain words for the choice on screen. The stored value stays `automatic`, `shared` or `keeperOnly`.
+    var detail: String {
+        switch self {
+        case .automatic: return "Private for your immediate family and anyone under 18. For other relatives, their side of the family can see it."
+        case .shared: return "Their side of the family can see it, including your immediate family and children."
+        case .keeperOnly: return "Only you can see it. It is not shared."
         }
     }
 }
