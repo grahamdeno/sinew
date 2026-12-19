@@ -298,17 +298,17 @@ struct QuickAddSheet: View {
         guard let options else { return }
         saving = true
         defer { saving = false }
-        var options = options
-        if relation == .partner { options.ended = !stillTogether }
+        var chosen = options
+        if relation == .partner { chosen.ended = !stillTogether }
         let payloads: [RecordPayload]
         if twoParents, let second = secondParent {
-            var first = options
-            first.partnerOfOtherParent = options.partnerOfOtherParent
+            var first = chosen
+            first.partnerOfOtherParent = chosen.partnerOfOtherParent
             var secondOptions = second
-            secondOptions.qualifier = options.qualifier
+            secondOptions.qualifier = chosen.qualifier
             payloads = builder.planParents([(entries[0].person, first), (entries[1].person, secondOptions)], of: anchor)
         } else {
-            payloads = builder.plan(adding: filled, as: relation, of: anchor, options: options)
+            payloads = builder.plan(adding: filled, as: relation, of: anchor, options: chosen)
         }
         if await app.commitAll(payloads, note: note) {
             if app.isKeeper {
