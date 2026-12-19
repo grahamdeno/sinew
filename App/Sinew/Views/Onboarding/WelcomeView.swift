@@ -1,42 +1,32 @@
 import SwiftUI
 
-/// Screen 1: welcome. Start a family record, accept an invitation, or restore a backup.
+/// Screen 1: one question. Join a family that invited you, or start your own record.
 struct WelcomeView: View {
     @State private var path: [Step] = []
     enum Step: Hashable { case create, join, restore }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    Image("BrandMark")
-                        .resizable().scaledToFit().frame(width: 84, height: 84)
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .accessibilityHidden(true)
-                        .padding(.top, 24)
-                    Text("Sinew").font(Typeface.serif(44, relativeTo: .largeTitle)).foregroundStyle(Palette.plumNoir)
-                    Text("Your family's story, kept private and kept forever.")
-                        .font(Typeface.serif(22, weight: .italic, relativeTo: .title3)).foregroundStyle(Palette.ink)
-                    VStack(alignment: .leading, spacing: 16) {
-                        point("lock.shield", "End-to-end encrypted",
-                              "Only the relatives you invite can read it. Not us, not Apple.")
-                        point("arrow.triangle.2.circlepath", "Private sync, no ads",
-                              "Shared through our relay, which only ever holds locked data. No tracking.")
-                        point("checkmark.seal", "You approve everything",
-                              "Relatives contribute; nothing joins the record until you say so.")
-                    }
-                    .cardStyle(padding: 18)
-                    VStack(spacing: 12) {
-                        Button("Start your family record") { path.append(.create) }.buttonStyle(PrimaryButtonStyle())
-                        Button("I have an invitation") { path.append(.join) }.buttonStyle(SecondaryButtonStyle())
-                        Button { path.append(.restore) } label: {
-                            Text("Restore from a backup").font(.subheadline).foregroundStyle(Palette.mulberryInk)
-                                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                        }
-                    }
+            VStack(alignment: .leading, spacing: 28) {
+                Spacer()
+                Image("BrandMark")
+                    .resizable().scaledToFit().frame(width: 84, height: 84)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .accessibilityHidden(true)
+                Text("Sinew").font(Typeface.serif(44, relativeTo: .largeTitle)).foregroundStyle(Palette.plumNoir)
+                Text("Did someone send you an invitation?")
+                    .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.ink)
+                VStack(spacing: 12) {
+                    Button("Yes, I have an invitation") { path.append(.join) }.buttonStyle(PrimaryButtonStyle())
+                    Button("No, start my family record") { path.append(.create) }.buttonStyle(SecondaryButtonStyle())
                 }
-                .padding(24)
+                Spacer()
+                Button("Restore from a backup") { path.append(.restore) }
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.mulberryInk)
+                    .frame(minHeight: 44)
             }
+            .padding(24)
             .screenBackground()
             .navigationDestination(for: Step.self) { step in
                 switch step {
@@ -46,17 +36,5 @@ struct WelcomeView: View {
                 }
             }
         }
-    }
-
-    private func point(_ symbol: String, _ title: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(Palette.mulberryInk).frame(width: 28)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline).foregroundStyle(Palette.ink)
-                Text(text).font(.subheadline).foregroundStyle(Palette.muted)
-            }
-        }
-        .accessibilityElement(children: .combine)
     }
 }

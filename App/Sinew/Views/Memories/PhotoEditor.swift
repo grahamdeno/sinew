@@ -26,20 +26,36 @@ struct PhotoEditor: View {
                         .frame(maxHeight: 280)
                         .listRowInsets(EdgeInsets())
                 }
-                Section("Photo details") {
-                    TextField("When, for example Summer 1964", text: $queue[index].whenLabel)
-                    Toggle("Approximate", isOn: $queue[index].whenApproximate)
-                    TextField("Where", text: $queue[index].place)
-                    NavigationLink { PeoplePicker(selection: $queue[index].personIDs) } label: {
-                        LabeledContent("People", value: queue[index].personIDs.isEmpty ? "Tag" : "\(queue[index].personIDs.count)")
+                if isNew {
+                    DisclosureGroup("Add details") {
+                        TextField("When, for example Summer 1964", text: $queue[index].whenLabel)
+                        TextField("Where", text: $queue[index].place)
+                        NavigationLink { PeoplePicker(selection: $queue[index].personIDs) } label: {
+                            LabeledContent("About", value: queue[index].personIDs.isEmpty ? "Choose" : "\(queue[index].personIDs.count) people")
+                        }
+                        TextField("Caption", text: $queue[index].caption, axis: .vertical).lineLimit(2...6)
                     }
-                    TextField("Caption", text: $queue[index].caption, axis: .vertical).lineLimit(2...6)
+                } else {
+                    Section("Photo details") {
+                        TextField("When, for example Summer 1964", text: $queue[index].whenLabel)
+                        TextField("Where", text: $queue[index].place)
+                        NavigationLink { PeoplePicker(selection: $queue[index].personIDs) } label: {
+                            LabeledContent("About", value: queue[index].personIDs.isEmpty ? "Choose" : "\(queue[index].personIDs.count) people")
+                        }
+                        TextField("Caption", text: $queue[index].caption, axis: .vertical).lineLimit(2...6)
+                    }
                 }
+                // The keeper's "Only me" and who will see it, for every photo (restored after PR 8, Fable S2).
                 Section {
                     if app.isKeeper { Toggle("Only me", isOn: $queue[index].isPrivate) }
-                    AudienceLabel(scope: app.store.policy.scope(for: .photo(queue[index])), reason: app.store.policy.privateReason(for: queue[index].personIDs))
+                    AudienceLabel(scope: app.store.policy.scope(for: .photo(queue[index])),
+                                  reason: app.store.policy.privateReason(for: queue[index].personIDs))
                 }
-                if app.role == .contributor { Section { TextField("Note for the keeper (optional)", text: $note) } }
+                if app.role == .contributor {
+                    Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
+                        Text("This waits until \(app.approverPhrase) approves it.")
+                    }
+                }
                 if !isNew && app.canEdit { Section { Button("Delete photo", role: .destructive) { confirmDelete = true } } }
             }
         }
@@ -56,13 +72,16 @@ struct PhotoEditor: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
-                Button(index + 1 < queue.count ? "Next photo" : (app.role == .contributor ? "Suggest" : (isNew ? "Add to archive" : "Save"))) {
-                    Task { await saveCurrent() }
-                }
-                .buttonStyle(PrimaryButtonStyle())
                 if isNew && queue.count - index > 1 {
-                    Button("Add all \(queue.count - index) now, details later") { Task { await saveRest() } }
-                        .buttonStyle(SecondaryButtonStyle())
+                    Button(app.role == .contributor ? "Suggest all \(queue.count - index) photos" : "Add all \(queue.count - index) photos") {
+                        Task { await saveRest() }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                } else {
+                    Button(app.role == .contributor ? "Suggest" : (isNew ? "Add to archive" : "Save")) {
+                        Task { await saveCurrent() }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
                 }
             }
             .disabled(!app.canEdit || saving)

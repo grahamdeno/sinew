@@ -190,3 +190,13 @@ Keys, envelopes, manifest format, scope keys and removal. In-person QR invites k
   decides from its own record (K1).
 - A phone that already has a family record ignores links in `AppState.handle(url:)` and in the sheet in RootView.
   There is no UI test target yet, so this is held by those two guards, not a UI test.
+
+## Implementation note (19 December 2026, older-adult usability pass)
+
+- Wrong codes: the keeper may now type a wrong code up to 5 times (`RemoteInviteKeeper.maxWrongCodes`) before the
+  invitation is stopped, replacing the one-retry rule above. Each attempt is still checked on the keeper's phone
+  against a code that depends on the shared secret, and K4 otherwise stands. Reviewed by Fable (PR 8 review, L1).
+- Names shown during a join (the inviter's name in the link, the relative's name in the request) pass one sanitiser,
+  `Invite.displayName`: letters, spaces, hyphens, apostrophes and full stops, at most 30 characters. The keeper's
+  screen heads and instructs with the name the keeper typed, and shows the request's name only as "They gave their
+  name as ..." (Fable S1).

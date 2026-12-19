@@ -28,7 +28,7 @@ struct VaultKeys {
         var errorDescription: String? {
             switch self {
             case .recordExists: return "This iPhone already holds a family record. Erase it in Settings before restoring a different backup."
-            case .keysUnreadable: return "Sinew can't read its keys right now. Unlock your iPhone and try again."
+            case .keysUnreadable: return "Sinew couldn't open just now. Unlock your iPhone and try again."
             }
         }
     }

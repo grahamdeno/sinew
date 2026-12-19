@@ -9,7 +9,7 @@ enum AddRelation: String, CaseIterable, Identifiable {
         case .parent: return "Parent"
         case .partner: return "Partner"
         case .child: return "Child"
-        case .sibling: return "Sibling"
+        case .sibling: return "Brother or sister"
         }
     }
     var symbol: String {
@@ -26,7 +26,10 @@ enum AddRelation: String, CaseIterable, Identifiable {
 struct QuickPerson: Equatable {
     var givenName = ""
     var familyName = ""
+    /// Last name at birth, asked when adding a partner or parent (change 41). Empty means the same as now.
+    var birthName = ""
     var birthYear: Int?
+    var deathYear: Int?
     var isLiving = true
 
     var isEmpty: Bool { givenName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -222,7 +225,8 @@ struct FamilyBuilder {
         func make(_ q: QuickPerson, side: Side) -> PersonData {
             PersonData(givenName: q.givenName.trimmingCharacters(in: .whitespacesAndNewlines),
                        familyName: q.familyName.trimmingCharacters(in: .whitespacesAndNewlines),
-                       birthYear: q.birthYear, isLiving: q.isLiving, side: side,
+                       birthName: PersonNames.storedBirthName(q.birthName, current: q.familyName),
+                       birthYear: q.birthYear, deathYear: q.isLiving ? nil : q.deathYear, isLiving: q.isLiving, side: side,
                        isPrivate: anchor.isPrivate || options.isPrivate)
         }
         func parent(_ from: UUID, _ to: UUID, _ q: RelationshipQualifier = options.qualifier) {
@@ -288,7 +292,8 @@ struct FamilyBuilder {
             if parents.isEmpty {
                 // Siblings are linked through shared parents. With none recorded, one placeholder parent
                 // holds them together until the real names are added.
-                let placeholder = PersonData(givenName: Self.unknownParentName, familyName: anchor.familyName,
+                let placeholder = PersonData(givenName: Self.unknownParentName,
+                                             familyName: PersonNames.suggestedSurname(for: .parent, anchor: anchor),
                                              isLiving: false,
                                              notes: "Added to link brothers and sisters. Edit this when you know their name.",
                                              side: options.side, isPrivate: anchor.isPrivate || options.isPrivate)

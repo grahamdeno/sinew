@@ -23,6 +23,7 @@ struct RemoteInviteView: View {
     private func askers(_ rec: RemoteInviteRecord) -> [String] {
         guard let invite = rec.invite else { return [] }
         return rec.ready.compactMap { try? WireJSON.decode(JoinRequest.self, $0.request.body).open(secret: invite.secret) }
+            .compactMap(Invite.displayName)
     }
 
     /// What the relative will see, said in full above the Add button (R8).
@@ -67,7 +68,7 @@ struct RemoteInviteView: View {
             Section {
                 Text(rec.deadReason).foregroundStyle(Palette.error)
                 if rec.deadReason != "You cancelled this invitation." {
-                    Text("Ask \(name) to tap Cancel request, then send a new invitation.").foregroundStyle(Palette.muted)
+                    Text("Ask \(name) to tap Stop waiting, then send a new invitation.").foregroundStyle(Palette.muted)
                 }
             }
         } else if rec.severalPhones && !goOnWithSeveral {
@@ -83,17 +84,28 @@ struct RemoteInviteView: View {
                 Text(grantText(pair.1)).foregroundStyle(Palette.muted)
             }
         } else if !rec.ready.isEmpty {
+            // The heading and the instruction use the name the keeper typed, never the name in the request, so a
+            // link holder can't steer the call (Fable S1). Their own name is shown as what they said.
+            let asker = askers(rec).formatted(.list(type: .and))
+            let who = name
             Section {
-                Text("Call \(name) and ask for the six-digit code on \(name == "your relative" ? "their" : name + "'s") screen.")
-                TextField("Six-digit code", text: $typed)
+                Text(who)
+                    .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !asker.isEmpty {
+                    Text("They gave their name as \(asker).").foregroundStyle(Palette.muted)
+                }
+                Text("Call \(who) the way you usually do and ask for the 6 numbers on their screen. Type them here, so you know it's really them.")
+                    .foregroundStyle(Palette.ink)
+                TextField("6 numbers from \(who)", text: $typed)
                     .keyboardType(.numberPad)
                     .font(.system(.title2, design: .monospaced))
                     .focused($codeFocused)
-                    .accessibilityLabel("Six-digit code from \(name)")
+                    .accessibilityLabel("6 numbers from \(who)")
                     .onSubmit { check() }
                 if let wrongMessage { Text(wrongMessage).foregroundStyle(Palette.error) }
-            } header: { Text("\(askers(rec).formatted(.list(type: .and))) wants to join") } footer: {
-                Text("Only add someone whose voice you recognise on the call.")
+            } header: { Text("Who is joining") } footer: {
+                Text("You place the call. Read the numbers back once before you tap Check code. A few mistypes are okay. Only add someone whose voice you recognize.")
             }
             .onAppear { codeFocused = true }
         } else if rec.needsUpdate && rec.requests.isEmpty {
@@ -103,7 +115,7 @@ struct RemoteInviteView: View {
         } else {
             Section {
                 HStack { ProgressView(); Text("Waiting for \(name) to open the invitation…").foregroundStyle(Palette.muted) }
-            } footer: { Text("It works for one person and expires 24 hours after you sent it. You can leave this screen; it's under Family sharing.") }
+            } footer: { Text("It works for one person and expires in 24 hours. Your recovery code is in Settings, under Keep it safe.") }
         }
         if !rec.dead && !rec.added {
             Section { Button("Cancel invitation", role: .destructive) { confirmCancel = true } }
@@ -118,7 +130,7 @@ struct RemoteInviteView: View {
                     Button("Cancel and send a new one") { Task { await sync.cancelRemoteInvite(id); tick += 1 } }
                         .buttonStyle(PrimaryButtonStyle())
                 } else if let hash = matched, let pair = sync.remoteCandidate(id, hash: hash) {
-                    Button(working ? "Adding…" : "Add \(pair.0.name) to the family") {
+                    Button(working ? "Adding…" : "Add \(Invite.displayName(pair.0.name) ?? displayName(rec)) to the family") {
                         working = true
                         Task {
                             _ = await sync.admitRemote(id, hash: hash)

@@ -72,13 +72,16 @@ struct HealthView: View {
                 }
                 Text("Sinew keeps what your family reports. It isn't medical advice and doesn't diagnose anything. Talk to your doctor about what your family history means for you.")
                     .font(.caption).foregroundStyle(Palette.muted)
-                Button { confirmShare = true } label: { Label("Share summary with my doctor", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(PrimaryButtonStyle())
+                Button("Share summary with my doctor") { confirmShare = true }
+                    .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                    .frame(minHeight: 44)
                     .disabled(conditions.isEmpty)
             }
             .padding(20)
         }
         .screenBackground()
+        .navigationTitle("Health")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if app.canEdit {
                 ToolbarItem(placement: .primaryAction) {
@@ -91,7 +94,7 @@ struct HealthView: View {
             Button("Create PDF") { makePDF() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The summary leaves encryption once you share it. Anyone you send it to can read and forward it.")
+            Text("This summary is a normal file once you send it. Anyone you share it with can read it and pass it on.")
         }
         .sheet(item: Binding(get: { shareURL.map(ShareBox.init) }, set: { if $0 == nil { cleanUp() } })) { box in
             ShareSheet(items: [box.url])
@@ -205,24 +208,22 @@ struct ConditionEditor: View {
             }
             Section("Condition") {
                 TextField("For example heart attack, type 2 diabetes", text: $draft.name)
-                Picker("Kind", selection: $draft.category) { ForEach(ConditionCategory.allCases) { Text($0.label).tag($0) } }
-                TextField("Age when it started", text: $onset).keyboardType(.numberPad)
-                TextField("Outcome or treatment", text: $draft.outcome)
-                if original?.isCauseOfDeath == true || person?.isLiving != true { Toggle("Cause of death", isOn: $draft.isCauseOfDeath) }
-            }
-            Section("How sure") {
-                Picker("How sure", selection: $draft.confidence) {
-                    ForEach(Confidence.allCases) { Text($0.question).tag($0) }
-                }
-                .pickerStyle(.inline).labelsHidden()
-                TextField("Source, for example Mom", text: $draft.source)
-            }
-            if app.isKeeper {
-                Section {
-                    Picker("Who can see", selection: $draft.sharing) { ForEach(HealthSharing.allCases) { Text($0.label).tag($0) } }
+                    .font(.headline)
+                DisclosureGroup("More details") {
+                    Picker("Kind", selection: $draft.category) { ForEach(ConditionCategory.allCases) { Text($0.label).tag($0) } }
+                    TextField("Age when it started", text: $onset).keyboardType(.numberPad)
+                    TextField("Outcome or treatment", text: $draft.outcome)
+                    if original?.isCauseOfDeath == true || person?.isLiving != true { Toggle("Cause of death", isOn: $draft.isCauseOfDeath) }
+                    Picker("How sure", selection: $draft.confidence) {
+                        ForEach(Confidence.allCases) { Text($0.question).tag($0) }
+                    }
+                    TextField("Source, for example Mom", text: $draft.source)
+                    if app.isKeeper {
+                        Picker("Who can see", selection: $draft.sharing) { ForEach(HealthSharing.allCases) { Text($0.label).tag($0) } }
+                        Text(draft.sharing.detail).font(.caption).foregroundStyle(Palette.muted)
+                    }
+                    // Who will actually see this entry, in words (restored after PR 8, Fable S2).
                     AudienceLabel(scope: app.store.policy.scope(for: .condition(draft)))
-                } footer: {
-                    Text("Health for your immediate family and anyone under 18 stays with you unless you choose Share with family.")
                 }
             }
             if needsConsent {
@@ -233,7 +234,11 @@ struct ConditionEditor: View {
                         .font(.subheadline).foregroundStyle(Palette.ink)
                 }
             }
-            if app.role == .contributor { Section { TextField("Note for the keeper (optional)", text: $note) } }
+            if app.role == .contributor {
+                Section { TextField("Note for \(app.approverPhrase) (optional)", text: $note) } footer: {
+                    Text("This waits until \(app.approverPhrase) approves it.")
+                }
+            }
             if original != nil && app.canEdit { Section { Button("Delete entry", role: .destructive) { confirmDelete = true } } }
         }
         .scrollContentBackground(.hidden)

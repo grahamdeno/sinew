@@ -7,7 +7,8 @@ extension Person {
     var data: PersonData {
         PersonData(id: id, givenName: givenName, familyName: familyName, birthName: birthName, birthYear: birthYear,
                    deathYear: deathYear, datesApproximate: datesApproximate, isLiving: isLiving, birthPlace: birthPlace,
-                   notes: notes, sexAtBirth: sexAtBirth, side: side, isPrivate: isPrivate, sourceName: sourceName)
+                   notes: notes, sexAtBirth: sexAtBirth, side: side, isPrivate: isPrivate, sourceName: sourceName,
+                   otherNames: otherNames)
     }
 
     convenience init(_ d: PersonData) {
@@ -20,6 +21,9 @@ extension Person {
         birthYear = d.birthYear; deathYear = d.deathYear; datesApproximate = d.datesApproximate
         isLiving = d.isLiving; birthPlace = d.birthPlace; notes = d.notes; sexAtBirth = d.sexAtBirth
         side = d.side; isPrivate = d.isPrivate; sourceName = d.sourceName
+        // A missing list (an older build wrote this record) keeps what is stored; limits apply to what arrives.
+        otherNames = PersonNames.clamp(PersonNames.merged(stored: otherNames, incoming: d.otherNames),
+                                       current: d.familyName, birth: PersonNames.birthSurname(d))
     }
 }
 

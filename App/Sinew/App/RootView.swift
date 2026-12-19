@@ -9,8 +9,8 @@ struct RootView: View {
         ZStack(alignment: .top) {
             Group {
                 if app.keysUnavailable {
-                    EmptyStateView(symbol: "key.slash", title: "Sinew can't read its keys right now",
-                                   message: "Unlock your iPhone, then close Sinew from the app switcher and open it again. Nothing has been changed.")
+                    EmptyStateView(symbol: "key.slash", title: "Sinew couldn't open just now",
+                                   message: "Unlock your iPhone. Then swipe up from the bottom of the screen, swipe Sinew up and off, and open it again. Nothing has been changed.")
                         .frame(maxHeight: .infinity)
                 } else if !app.isSetUp {
                     WelcomeView()
@@ -38,6 +38,12 @@ struct RootView: View {
             }
         }
         .onAppear { BannerWindow.install(app: app); LockWindow.install(app: app) }
+        .alert("This invitation wasn't opened", isPresented: Binding(get: { app.inviteBlockedMessage != nil },
+                                                                     set: { if !$0 { app.inviteBlockedMessage = nil } })) {
+            Button("OK", role: .cancel) { app.inviteBlockedMessage = nil }
+        } message: {
+            Text(app.inviteBlockedMessage ?? "")
+        }
         .sheet(item: Binding(get: { app.isSetUp ? nil : app.pendingInvite.map(InviteBox.init) },
                              set: { if $0 == nil { app.pendingInvite = nil } })) { box in
             NavigationStack { JoinFamilyView(prefilled: box.invite) }
@@ -66,20 +72,23 @@ struct MainTabs: View {
     @Query private var suggestions: [SuggestionItem]
 
     private var waiting: Int { suggestions.filter { $0.isIncoming && $0.status == .waiting }.count }
+    /// What a relative has sent that is not in the record on this phone yet.
+    private var sentWaiting: Int {
+        suggestions.filter { !$0.isIncoming && $0.status != .approved && $0.status != .declined }.count
+    }
 
     var body: some View {
         TabView {
             NavigationStack { TreeView().accountButton() }
                 .tabItem { Label("Family", systemImage: "tree") }
+                .badge(app.isKeeper ? 0 : sentWaiting)
             NavigationStack { MemoriesView().accountButton() }
                 .tabItem { Label("Memories", systemImage: "book.closed") }
-            NavigationStack { VaultView().accountButton() }
-                .tabItem { Label("Vault", systemImage: "lock.doc") }
-            NavigationStack { HealthView().accountButton() }
-                .tabItem { Label("Health", systemImage: "heart.text.square") }
-            NavigationStack { InboxView().accountButton() }
-                .tabItem { Label("Inbox", systemImage: "tray") }
-                .badge(app.isKeeper ? waiting : 0)
+            if app.isKeeper {
+                NavigationStack { InboxView().accountButton() }
+                    .tabItem { Label("Inbox", systemImage: "tray") }
+                    .badge(waiting)
+            }
         }
         // "Record a story" from Siri, Spotlight or the Action button. Viewers can't add, so it just opens the app.
         .sheet(isPresented: $recordingStory) { NavigationStack { StoryEditor(about: storyAbout.map { [$0] } ?? []) } }

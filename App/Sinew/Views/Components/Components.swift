@@ -119,30 +119,42 @@ struct QRCodeView: View {
     }
 }
 
-/// Camera QR scanner for invitations.
+/// Camera QR scanner for invitations and the recovery sheet.
 struct QRScannerView: UIViewControllerRepresentable {
     let onCode: (String) -> Void
+    /// The camera is off or was refused. The screen that presents this scanner should explain how to allow it.
+    var onUnavailable: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> ScannerController {
         let c = ScannerController()
         c.onCode = onCode
+        c.onUnavailable = onUnavailable
         return c
     }
     func updateUIViewController(_ controller: ScannerController, context: Context) {}
 
     final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         var onCode: ((String) -> Void)?
+        var onUnavailable: (() -> Void)?
         private let session = AVCaptureSession()
         private var delivered = false
 
         override func viewDidLoad() {
             super.viewDidLoad()
             view.backgroundColor = .black
-            guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device),
-                  session.canAddInput(input) else { return }
+            let allowed = AVCaptureDevice.authorizationStatus(for: .video)
+            guard allowed != .denied, allowed != .restricted,
+                  let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device),
+                  session.canAddInput(input) else {
+                DispatchQueue.main.async { [weak self] in self?.onUnavailable?() }
+                return
+            }
             session.addInput(input)
             let output = AVCaptureMetadataOutput()
-            guard session.canAddOutput(output) else { return }
+            guard session.canAddOutput(output) else {
+                DispatchQueue.main.async { [weak self] in self?.onUnavailable?() }
+                return
+            }
             session.addOutput(output)
             output.setMetadataObjectsDelegate(self, queue: .main)
             output.metadataObjectTypes = [.qr]
@@ -276,8 +288,12 @@ struct AccountButton: ViewModifier {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { open = true } label: {
-                        Image(systemName: "gearshape").font(.title3)
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        HStack(spacing: 4) {
+                            Image(systemName: "gearshape")
+                            Text("Settings")
+                        }
+                        .font(.body)
+                        .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel("Settings")
                 }

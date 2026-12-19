@@ -56,6 +56,8 @@ final class Person {
     var isPrivate: Bool = false
     /// Who supplied this, when it came from a relative's suggestion.
     var sourceName: String = ""
+    /// Other last names (change 45). The default lets the on-device store upgrade without a migration step.
+    var otherNames: [String] = []
     var createdAt: Date
 
     init(id: UUID = UUID(), givenName: String, familyName: String = "", birthName: String = "",
@@ -92,7 +94,7 @@ final class Person {
         switch (birthYear, deathYear, isLiving) {
         case let (b?, d?, _): return "\(approx)\(b)–\(d)"
         case let (b?, nil, true): return "b. \(approx)\(b)"
-        case let (b?, nil, false): return "\(approx)\(b)–?"
+        case let (b?, nil, false): return "Born \(approx)\(b)"
         case let (nil, d?, _): return "d. \(approx)\(d)"
         default: return isLiving ? "" : "Deceased"
         }

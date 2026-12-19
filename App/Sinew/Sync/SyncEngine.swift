@@ -132,8 +132,19 @@ final class SyncEngine: ObservableObject {
     func makeInvite(role: Role, scopes: [Scope]) throws -> Invite {
         guard let link, link.role == .keeper else { throw WireError.notKeeper }
         let live = Set(manifest()?.liveScopes ?? Scope.initial)
+        let host = store.settings()?.keeperID.flatMap { store.person($0)?.givenName }
         return Invite(familyID: link.familyID, pin: link.pin, secret: Data.random(32), role: role,
-                      scopes: Array(Set(scopes + [.core]).subtracting([.private]).intersection(live)).sorted())
+                      scopes: Array(Set(scopes + [.core]).subtracting([.private]).intersection(live)).sorted(),
+                      hostName: host)
+    }
+
+    /// Where an earlier test build kept the inviter's name; only removed now (Fable L2).
+    static let inviterNameKey = "inviteHostName"
+
+    /// The inviter's first name from the link, so the waiting screen can say it. Display only.
+    var inviterName: String? {
+        guard let link, link.role != .keeper else { return nil }
+        return StoreLocal(store: store, link: link).sharing.inviterName
     }
 
     func checkJoins(_ invite: Invite) async throws -> [JoinCandidate] {
@@ -362,12 +373,15 @@ final class SyncEngine: ObservableObject {
     /// Sends the join request; the keeper's phone must then add this person.
     @discardableResult
     func requestJoin(_ invite: Invite, name: String) async -> String? {
+        UserDefaults.standard.removeObject(forKey: Self.inviterNameKey)
         if invite.remote { return await requestRemoteJoin(invite, name: name) }
         return await run {
             let relay = try RelayClient.make(familyID: invite.familyID, identity: identity)
             try await relay.postJoin(try JoinRequest.make(invite: invite, me: identity, name: name), inviteID: invite.inviteID)
             if link != nil { leaveFamily() }
-            store.context.insert(FamilyLink(familyID: invite.familyID, pin: invite.pin, role: invite.role, scopes: invite.scopes))
+            let newLink = FamilyLink(familyID: invite.familyID, pin: invite.pin, role: invite.role, scopes: invite.scopes)
+            store.context.insert(newLink)
+            StoreLocal(store: store, link: newLink).sharing.inviterName = invite.hostName
             try store.context.save()
         }
     }
@@ -380,7 +394,9 @@ final class SyncEngine: ObservableObject {
             if link != nil { leaveFamily() }
             let newLink = FamilyLink(familyID: invite.familyID, pin: invite.pin, role: invite.role, scopes: invite.scopes)
             store.context.insert(newLink)
-            StoreLocal(store: store, link: newLink).sharing.joining = attempt
+            let local = StoreLocal(store: store, link: newLink)
+            local.sharing.joining = attempt
+            local.sharing.inviterName = invite.hostName
             try store.context.save()
             do {
                 try await relay.postRemoteJoin(attempt.body, inviteID: invite.inviteID)
@@ -455,6 +471,7 @@ final class SyncEngine: ObservableObject {
                     link.scopes = me.scopes
                     link.manifestVersion = m.version
                 }
+                reconcileOutgoingSuggestions()
             }
         }
         if result == .removed { leaveFamily() }
@@ -476,6 +493,27 @@ final class SyncEngine: ObservableObject {
         }
     }
 
+    /// Marks suggestions this phone sent once the shared record shows them. The relay does not tell a relative
+    /// that something was declined, so a suggestion that never appears stays waiting.
+    func reconcileOutgoingSuggestions() {
+        guard link?.role == .contributor else { return }
+        let items = (try? store.context.fetch(FetchDescriptor<SuggestionItem>())) ?? []
+        var changed = false
+        for item in items where !item.isIncoming && (item.status == .sent || item.status == .waiting) {
+            guard let payload = item.payload else { continue }
+            let next: SuggestionStatus
+            if payload.isDeletion {
+                next = existing(for: payload) == nil ? .approved : item.status
+            } else if let current = existing(for: payload), current.reflects(payload) {
+                next = .approved
+            } else {
+                next = item.status
+            }
+            if next != item.status { item.status = next; changed = true }
+        }
+        if changed { try? store.context.save() }
+    }
+
     /// Erases the shared copy, keys and every piece of sharing state from this phone (CR-21).
     func leaveFamily() {
         store.eraseSharedCopy()
@@ -484,6 +522,7 @@ final class SyncEngine: ObservableObject {
         pendingWidening = []
         unopenedSuggestions = 0
         joinCode = nil
+        UserDefaults.standard.removeObject(forKey: Self.inviterNameKey)
     }
 
     /// The keeper removes the whole family from the family server (CR-26). This phone's own records stay.

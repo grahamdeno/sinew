@@ -197,6 +197,35 @@ final class SharingTests: XCTestCase {
         let privateInvite = Invite(familyID: invite.familyID, pin: invite.pin, secret: invite.secret, role: .viewer,
                                    scopes: [.core, .private])
         XCTAssertNil(Invite(url: privateInvite.url))
+        var named = invite
+        named.hostName = "Margaret"
+        XCTAssertEqual(Invite(url: named.url), named)
+        XCTAssertEqual(Invite(pasted: "Open Sinew and tap 'Yes, I have an invitation'.\n\(named.url.absoluteString)")?.hostName, "Margaret" as String?)
+        var noisy = invite
+        noisy.hostName = "Ann\nSmith!!!"
+        XCTAssertEqual(Invite(url: noisy.url)?.hostName, "Ann Smith" as String?)
+        // Fable S1: no phone number or instruction can ride along in a name.
+        var phone = invite
+        phone.hostName = "Linda, new number 555 0142"
+        XCTAssertEqual(Invite(url: phone.url)?.hostName, "Linda new number" as String?)
+        XCTAssertNil(Invite.displayName("555 0142"))
+        XCTAssertNil(Invite.displayName("  ...  "))
+        XCTAssertEqual(Invite.displayName("Mary-Ann O’Neil Jr."), "Mary-Ann O’Neil Jr.")
+        XCTAssertEqual(Invite.displayName("José\tNúñez"), "José Núñez")
+        XCTAssertEqual(Invite.displayName(String(repeating: "a", count: 50))?.count, Invite.maxDisplayName)
+    }
+
+    func testSuggestionReflectionIgnoresWhoCanSeeIt() {
+        var suggested = PersonData(givenName: "Linda", familyName: "Harper", isLiving: false)
+        suggested.otherNames = nil
+        var stored = suggested
+        stored.side = .sideA
+        stored.isPrivate = true
+        stored.sourceName = "Carol"
+        stored.otherNames = ["Jones"]
+        XCTAssertTrue(RecordPayload.person(stored).reflects(.person(suggested)))
+        stored.givenName = "Lynn"
+        XCTAssertFalse(RecordPayload.person(stored).reflects(.person(suggested)))
     }
 
     func testJoinRequestMAC() throws {
