@@ -422,7 +422,7 @@ struct Invite: Equatable {
         var allowed = CharacterSet.letters
         allowed.insert(charactersIn: " -'’.")
         let spaced = raw.unicodeScalars.map { (s: Unicode.Scalar) -> Unicode.Scalar in
-            CharacterSet.whitespacesAndNewlines.contains(s) ? Unicode.Scalar(32) : s
+            CharacterSet.whitespacesAndNewlines.contains(s) ? Unicode.Scalar(UInt8(32)) : s
         }
         let kept = spaced.filter { allowed.contains($0) }
         let cleaned = String(String.UnicodeScalarView(kept)).split(separator: " ").joined(separator: " ")
