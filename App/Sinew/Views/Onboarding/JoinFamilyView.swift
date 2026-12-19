@@ -26,7 +26,7 @@ struct JoinFamilyView: View {
                     Text(invite.role == .contributor ? "You'll be able to view and suggest additions." : "You'll be able to view the family record.")
                         .font(.subheadline).foregroundStyle(Palette.muted)
                     if invite.remote {
-                        Text("After you ask to join, stay on the next screen. \(hostPhrase.capitalizedFirst) will call you. Read them the 6 numbers so they know it's really you.")
+                        Text("After you ask to join, stay on the next screen and read \(hostPhrase) the 6 numbers.")
                             .font(.subheadline).foregroundStyle(Palette.muted)
                     }
                 }
@@ -54,11 +54,11 @@ struct JoinFamilyView: View {
                         .tint(Palette.mulberry)
                         .controlSize(.large)
                     }
-                    Button("I'm sitting with them") { startScan() }
+                    Button("Scan a code on their iPhone") { startScan() }
                         .font(.subheadline)
                         .frame(minHeight: 44)
                 } footer: {
-                    Text("Paste the message they texted you.")
+                    Text("Paste the message they texted you, or scan the code on their iPhone.")
                 }
                 if cameraDenied {
                     Section {
@@ -141,27 +141,42 @@ struct JoinWaitingView: View {
         VStack(spacing: 18) {
             Spacer()
             ProgressView().tint(Palette.mulberryInk)
-            Text("\(app.approverPhrase.capitalizedFirst) will call you").font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
-                .multilineTextAlignment(.center)
-            Text("Stay on this screen. \(app.approverPossessive.capitalizedFirst) iPhone shows your name. Once they tap Add, the family record appears here.")
-                .multilineTextAlignment(.center).foregroundStyle(Palette.muted)
             if let attempt = sync.joining {
                 // Joined by link: read the code aloud. The other person types it (change 40, J3).
                 if !attempt.failed.isEmpty {
+                    Text("Read these 6 numbers to \(app.approverPhrase)")
+                        .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                        .multilineTextAlignment(.center)
                     Text(attempt.failed).foregroundStyle(Palette.error).multilineTextAlignment(.center)
                 } else if let code = sync.joinCode {
-                    Text("\(app.approverPhrase.capitalizedFirst) will call you. Stay on this screen and read them these 6 numbers.")
-                        .font(.headline).foregroundStyle(Palette.plumNoir).multilineTextAlignment(.center)
+                    Text("Read these 6 numbers to \(app.approverPhrase)")
+                        .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                        .multilineTextAlignment(.center)
+                    Text("Stay on this screen. Once they add you, the family record appears here.")
+                        .multilineTextAlignment(.center).foregroundStyle(Palette.muted)
                     Text(code).font(.system(size: 44, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.plumNoir)
                         .accessibilityLabel("The 6 numbers. \(code.filter(\.isNumber).map { String($0) }.joined(separator: " "))")
-                    Text("Read these to \(app.approverPhrase).")
-                        .font(.footnote).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
                 } else {
-                    Text("Stay on this screen. \(app.approverPhrase.capitalizedFirst) will call you when the 6 numbers appear.")
+                    Text("Stay on this screen")
+                        .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                        .multilineTextAlignment(.center)
+                    Text("The 6 numbers will appear here in a moment.")
                         .foregroundStyle(Palette.muted).multilineTextAlignment(.center)
                 }
             } else if let code = sync.safetyCode() {
-                Text("Their screen should show \(code)").font(.headline).foregroundStyle(Palette.plumNoir)
+                Text("Show this number to \(app.approverPhrase)")
+                    .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                    .multilineTextAlignment(.center)
+                Text(code).font(.system(size: 44, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.plumNoir)
+                    .accessibilityLabel("The number. \(code.filter(\.isNumber).map { String($0) }.joined(separator: " "))")
+                Text("Their screen should match.")
+                    .multilineTextAlignment(.center).foregroundStyle(Palette.muted)
+            } else {
+                Text("Stay on this screen")
+                    .font(Typeface.serif(28, relativeTo: .title)).foregroundStyle(Palette.plumNoir)
+                    .multilineTextAlignment(.center)
+                Text("Once they add you, the family record appears here.")
+                    .multilineTextAlignment(.center).foregroundStyle(Palette.muted)
             }
             if let e = sync.lastError { Text(e).foregroundStyle(Palette.error).multilineTextAlignment(.center) }
             Spacer()

@@ -51,6 +51,24 @@ struct MemoriesView: View {
                         }
                     }
                 }
+                NavigationLink { VaultView() } label: {
+                    HStack {
+                        Text("Papers")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Palette.muted)
+                    }
+                    .font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
+                    .frame(minHeight: 44)
+                }
+                NavigationLink { HealthView() } label: {
+                    HStack {
+                        Text("Health")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Palette.muted)
+                    }
+                    .font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
+                    .frame(minHeight: 44)
+                }
             }
             .padding(20)
         }

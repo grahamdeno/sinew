@@ -20,6 +20,8 @@ struct QuickAddSheet: View {
     @State private var note = ""
     @State private var saving = false
     @State private var askingLiving = false
+    /// Partners start as current. No marks a former or late partner before save.
+    @State private var stillTogether = true
     @FocusState private var focused: UUID?
     /// A typed name that matches someone already in the tree: link them instead of adding a second copy.
     @State private var linkingMatch: MatchLink?
@@ -118,7 +120,15 @@ struct QuickAddSheet: View {
                     Text("\(anchor.givenName) already has two parents recorded. To add a step-parent, open the parent's profile and add a partner.")
                 }
             }
-
+            if relation == .partner {
+                Section {
+                    Text("Are they still together?").font(.headline).foregroundStyle(Palette.ink)
+                    HStack(spacing: 8) {
+                        ChoiceChip(text: "Yes", isOn: stillTogether) { stillTogether = true }
+                        ChoiceChip(text: "No", isOn: !stillTogether) { stillTogether = false }
+                    }
+                }
+            }
         }
         .scrollContentBackground(.hidden)
         .screenBackground()
@@ -288,6 +298,8 @@ struct QuickAddSheet: View {
         guard let options else { return }
         saving = true
         defer { saving = false }
+        var options = options
+        if relation == .partner { options.ended = !stillTogether }
         let payloads: [RecordPayload]
         if twoParents, let second = secondParent {
             var first = options

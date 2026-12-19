@@ -5,6 +5,7 @@ import SwiftUI
 /// searchable list ("Everyone"), filterable by family line.
 struct TreeView: View {
     @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var sync: SyncEngine
     @Query private var people: [Person]
     @Query private var relationships: [Relationship]
     @Query(sort: \PhotoItem.createdAt) private var photos: [PhotoItem]
@@ -23,6 +24,8 @@ struct TreeView: View {
     @State private var naming: PersonData?
     @State private var inviting = false
     @State private var showQuestions = false
+    @State private var confirmingInvite: String?
+    @State private var inviteTick = 0
 
     struct QuickAddTarget: Identifiable {
         let id = UUID(); let anchor: PersonData; let relation: AddRelation; var options: AddOptions? = nil
@@ -71,6 +74,20 @@ struct TreeView: View {
                 Button("Answer a few questions") { showQuestions = true }
                     .font(.subheadline).foregroundStyle(Palette.mulberryInk)
                     .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            ForEach(waitingForCode, id: \.id) { item in
+                Button {
+                    confirmingInvite = item.id
+                } label: {
+                    Text(codeBanner(item.record))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.ink)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(.bar)
+                }
+                .buttonStyle(.plain)
             }
             let pending = PendingPeople.waiting(suggestions) { app.store.person($0) != nil }
             if !showList, app.role == .contributor, !pending.isEmpty {
@@ -141,6 +158,23 @@ struct TreeView: View {
         .sheet(isPresented: $inviting) {
             NavigationStack { InviteSetupView() }
         }
+        .sheet(item: Binding(get: { confirmingInvite.map(InviteIDBox.init) }, set: { if $0 == nil { confirmingInvite = nil } })) { box in
+            NavigationStack {
+                RemoteInviteView(id: box.id)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { confirmingInvite = nil } } }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                if app.isKeeper {
+                    for item in sync.remoteInvites where !item.record.dead && !item.record.added {
+                        await sync.pollRemoteInvite(item.id)
+                    }
+                    inviteTick += 1
+                }
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
         .sheet(isPresented: $showQuestions) {
             NavigationStack { FamilyInterviewView() }
         }
@@ -167,6 +201,22 @@ struct TreeView: View {
         // Setup ends on the tree. The recovery code is asked for later, only before inviting or backing up.
         .sheet(isPresented: $app.showInterview) { NavigationStack { FamilyInterviewView() } }
     }
+
+    /// Invitations whose relative has asked to join and is waiting for the 6 numbers.
+    private var waitingForCode: [(id: String, record: RemoteInviteRecord)] {
+        _ = inviteTick
+        return sync.remoteInvites.filter { !$0.record.dead && !$0.record.added && !$0.record.ready.isEmpty }
+    }
+
+    private func codeBanner(_ rec: RemoteInviteRecord) -> String {
+        let name = rec.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "A relative asked to join. Enter the 6 numbers."
+                            : "\(name) asked to join. Enter the 6 numbers."
+    }
+}
+
+private struct InviteIDBox: Identifiable {
+    let id: String
 }
 
 /// Everyone in the tree, one row per generation, searchable and filterable by family line.

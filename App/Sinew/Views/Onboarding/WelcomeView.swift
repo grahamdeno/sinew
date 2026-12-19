@@ -3,7 +3,7 @@ import SwiftUI
 /// Screen 1: one question. Join a family that invited you, or start your own record.
 struct WelcomeView: View {
     @State private var path: [Step] = []
-    enum Step: Hashable { case create, join }
+    enum Step: Hashable { case create, join, restore }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -21,6 +21,10 @@ struct WelcomeView: View {
                     Button("No, start my family record") { path.append(.create) }.buttonStyle(SecondaryButtonStyle())
                 }
                 Spacer()
+                Button("Restore from a backup") { path.append(.restore) }
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.mulberryInk)
+                    .frame(minHeight: 44)
             }
             .padding(24)
             .screenBackground()
@@ -28,6 +32,7 @@ struct WelcomeView: View {
                 switch step {
                 case .create: CreateFamilyView()
                 case .join: JoinFamilyView(prefilled: nil)
+                case .restore: RestoreView()
                 }
             }
         }

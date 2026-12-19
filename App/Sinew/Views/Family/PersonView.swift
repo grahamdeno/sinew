@@ -10,15 +10,21 @@ struct PersonView: View {
     @Query private var relationships: [Relationship]
     @Query(sort: \Story.createdAt, order: .reverse) private var stories: [Story]
     @Query(sort: \PhotoItem.createdAt, order: .reverse) private var photos: [PhotoItem]
+    @Query(sort: \DocumentItem.createdAt, order: .reverse) private var documents: [DocumentItem]
+    @Query private var conditions: [Condition]
     @EnvironmentObject private var sync: SyncEngine
     @State private var editing = false
     @State private var addingStory = false
+    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var importedPhotos: [PhotoData] = []
     @StateObject private var player = AudioPlayer()
     @Query(sort: \SuggestionItem.createdAt, order: .reverse) private var suggestions: [SuggestionItem]
 
     private var person: Person? { people.first { $0.id == personID } }
     private var myStories: [Story] { stories.filter { $0.personIDs.contains(personID) } }
     private var myPhotos: [PhotoItem] { photos.filter { $0.personIDs.contains(personID) } }
+    private var myDocs: [DocumentItem] { documents.filter { $0.personIDs.contains(personID) } }
+    private var myConditions: [Condition] { conditions.filter { $0.personID == personID } }
 
     var body: some View {
         if let person {
@@ -39,14 +45,41 @@ struct PersonView: View {
                     if !person.notes.isEmpty { Text(person.notes).foregroundStyle(Palette.ink) }
                     pendingCards(.stories)
                     if myStories.isEmpty && pending(in: .stories).isEmpty {
-                        EmptyStateView(symbol: "text.bubble", title: "No stories yet", message: "Record a story about \(person.givenName).")
+                        EmptyStateView(symbol: "text.bubble", title: "No stories yet",
+                                       message: app.canEdit ? "Record a story about \(person.givenName)."
+                                                            : "Stories your family saves show here.")
                     }
                     ForEach(myStories) { s in StoryRow(story: s, player: player) }
+                    if app.canEdit {
+                        PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+                            Text("Add photos of \(person.givenName)")
+                                .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                    }
                     if !myPhotos.isEmpty || !pending(in: .photos).isEmpty {
                         NavigationLink {
                             PersonPhotosView(personID: personID)
                         } label: {
                             Text(myPhotos.isEmpty ? "Photos waiting" : "Photos of \(person.givenName)")
+                                .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                    }
+                    if !myDocs.isEmpty {
+                        NavigationLink {
+                            PersonPapersView(personID: personID)
+                        } label: {
+                            Text("Papers about \(person.givenName)")
+                                .font(.subheadline).foregroundStyle(Palette.mulberryInk)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                    }
+                    if !myConditions.isEmpty {
+                        NavigationLink {
+                            PersonHealthView(personID: personID)
+                        } label: {
+                            Text("Health notes about \(person.givenName)")
                                 .font(.subheadline).foregroundStyle(Palette.mulberryInk)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
@@ -65,6 +98,22 @@ struct PersonView: View {
             .sheet(isPresented: $editing) { NavigationStack { PersonEditor(original: person.data) } }
             .task { sync.reconcileOutgoingSuggestions() }
             .sheet(isPresented: $addingStory) { NavigationStack { StoryEditor(about: [personID]) } }
+            .sheet(isPresented: Binding(get: { !importedPhotos.isEmpty }, set: { if !$0 { importedPhotos = [] } })) {
+                NavigationStack { PhotoEditor(queue: importedPhotos, isNew: true) }
+            }
+            .onChange(of: pickerItems) { _, items in
+                guard !items.isEmpty else { return }
+                Task {
+                    var drafts: [PhotoData] = []
+                    for item in items {
+                        guard let data = try? await item.loadTransferable(type: Data.self),
+                              let id = try? AttachmentStore.shared.save(MemoriesView.normalized(data)) else { continue }
+                        drafts.append(PhotoData(attachmentID: id, personIDs: [personID]))
+                    }
+                    pickerItems = []
+                    importedPhotos = drafts
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if app.canEdit {
                     Button { addingStory = true } label: { Label("Record a story about \(person.givenName)", systemImage: "mic.fill") }
@@ -124,6 +173,57 @@ struct PersonView: View {
         case .photo(let d): return photos.contains { $0.id == d.id }
         default: return false
         }
+    }
+}
+
+/// Papers tagged to one person, reached from their page.
+struct PersonPapersView: View {
+    let personID: UUID
+    @Query(sort: \DocumentItem.createdAt, order: .reverse) private var documents: [DocumentItem]
+    @Query private var people: [Person]
+
+    private var mine: [DocumentItem] { documents.filter { $0.personIDs.contains(personID) } }
+    private var name: String { people.first { $0.id == personID }?.givenName ?? "them" }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if mine.isEmpty {
+                    EmptyStateView(symbol: "doc", title: "No papers yet", message: "Papers your family saves show here.")
+                }
+                ForEach(mine) { DocumentRow(document: $0) }
+            }
+            .padding(20)
+        }
+        .screenBackground()
+        .navigationTitle("Papers about \(name)")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Health notes for one person, reached from their page.
+struct PersonHealthView: View {
+    let personID: UUID
+    @Query private var conditions: [Condition]
+    @Query private var people: [Person]
+
+    private var mine: [Condition] { conditions.filter { $0.personID == personID } }
+    private var name: String { people.first { $0.id == personID }?.givenName ?? "them" }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if mine.isEmpty {
+                    EmptyStateView(symbol: "heart.text.square", title: "No health notes yet",
+                                   message: "Health notes your family saves show here.")
+                }
+                ForEach(mine) { ConditionRow(condition: $0) }
+            }
+            .padding(20)
+        }
+        .screenBackground()
+        .navigationTitle("Health notes about \(name)")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

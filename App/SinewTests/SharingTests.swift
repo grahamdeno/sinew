@@ -200,7 +200,7 @@ final class SharingTests: XCTestCase {
         var named = invite
         named.hostName = "Margaret"
         XCTAssertEqual(Invite(url: named.url), named)
-        XCTAssertEqual(Invite(pasted: "Open Sinew and tap 'I have an invitation'.\n\(named.url.absoluteString)")?.hostName, "Margaret" as String?)
+        XCTAssertEqual(Invite(pasted: "Open Sinew and tap 'Yes, I have an invitation'.\n\(named.url.absoluteString)")?.hostName, "Margaret" as String?)
         var noisy = invite
         noisy.hostName = "Ann\nSmith!!!"
         XCTAssertEqual(Invite(url: noisy.url)?.hostName, "Ann Smith!!!" as String?)

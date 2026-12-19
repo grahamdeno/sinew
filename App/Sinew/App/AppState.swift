@@ -275,7 +275,7 @@ final class AppState: ObservableObject {
         guard let invite = Invite(url: url) else { return }
         guard isSetUp else { pendingInvite = invite; return }
         if isWaitingToJoin {
-            inviteBlockedMessage = "You're already waiting to join a family on this iPhone, so this invitation wasn't opened. If this is a different one, tap Cancel request, then open the link again."
+            inviteBlockedMessage = "You're already waiting to join a family on this iPhone, so this invitation wasn't opened. If this is a different one, tap Stop waiting, then open the link again."
         } else if isKeeper && settings != nil {
             inviteBlockedMessage = "You already started a separate family record on this iPhone, so this invitation wasn't opened. If you meant to join someone else's family instead, open Settings, tap Erase everything on this iPhone, and then open the invitation again."
         } else {

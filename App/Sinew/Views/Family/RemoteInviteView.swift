@@ -67,7 +67,7 @@ struct RemoteInviteView: View {
             Section {
                 Text(rec.deadReason).foregroundStyle(Palette.error)
                 if rec.deadReason != "You cancelled this invitation." {
-                    Text("Ask \(name) to tap Cancel request, then send a new invitation.").foregroundStyle(Palette.muted)
+                    Text("Ask \(name) to tap Stop waiting, then send a new invitation.").foregroundStyle(Palette.muted)
                 }
             }
         } else if rec.severalPhones && !goOnWithSeveral {

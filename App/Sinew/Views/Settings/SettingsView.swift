@@ -45,8 +45,6 @@ struct SettingsView: View {
                     }
                     // Moved here from the tree's + menu: the tree's dashed boxes are the everyday way to add.
                     NavigationLink("Build my tree with questions") { FamilyInterviewView(pushed: true) }
-                    NavigationLink("Papers") { VaultView() }
-                    NavigationLink("Health") { HealthView() }
                 }
                 Section { NavigationLink("Family sharing") { MembersView() } }
             } else if let link = app.link {

@@ -80,6 +80,8 @@ struct HealthView: View {
             .padding(20)
         }
         .screenBackground()
+        .navigationTitle("Health")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if app.canEdit {
                 ToolbarItem(placement: .primaryAction) {

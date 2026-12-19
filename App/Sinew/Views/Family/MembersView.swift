@@ -270,7 +270,7 @@ struct InviteView: View {
             ? "I will call you. Stay in Sinew and read me the 6 numbers on your screen."
             : "\(mine) will call you. Stay in Sinew and read them the 6 numbers on your screen."
         return """
-        \(greeting) your invitation to our family in Sinew. Open Sinew and tap 'I have an invitation'. Press and hold this message, tap Copy, then tap Paste. \(call)
+        \(greeting) your invitation to our family in Sinew. Open Sinew and tap 'Yes, I have an invitation'. Press and hold this message, tap Copy, then tap Paste. \(call)
 
         \(invite.url.absoluteString)
         """

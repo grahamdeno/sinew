@@ -66,11 +66,15 @@ struct VaultView: View {
                 if !documents.isEmpty {
                     SectionLabel(text: "Recently added")
                     ForEach(documents.prefix(10)) { DocumentRow(document: $0) }
+                } else if !app.canEdit {
+                    EmptyStateView(symbol: "doc", title: "No papers yet", message: "Papers your family saves show here.")
                 }
             }
             .padding(20)
         }
         .screenBackground()
+        .navigationTitle("Papers")
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $scanning) {
             DocumentScanner { pdf, pages in
                 scanning = false
